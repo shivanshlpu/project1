@@ -51,6 +51,10 @@ export class CheckInDto {
   @IsString()
   @IsOptional()
   hq_id?: string;
+
+  @IsString()
+  @IsOptional()
+  check_in_at?: string;
 }
 
 export class CheckOutDto {
@@ -85,6 +89,10 @@ export class CheckOutDto {
 
   @IsOptional()
   developer_mode?: boolean;
+
+  @IsString()
+  @IsOptional()
+  check_out_at?: string;
 }
 
 export class AttendanceFilterDto {

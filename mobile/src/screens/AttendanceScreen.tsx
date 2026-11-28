@@ -203,20 +203,41 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
                       setCheckOutGps(localRec.checkOutGps);
                     }
 
-                    
-                    fetch(`${baseUrl}/attendance/check-in`, {
-                      method: 'POST',
-                      headers: { ...headers, 'x-user-id': userId },
-                      body: JSON.stringify({
-                        userId,
-                        employeeId: userId,
-                        latitude: localRec.latitude || 28.5245,
-                        longitude: localRec.longitude || 77.2066,
-                        gps_accuracy_m: localRec.accuracy || 10,
-                        check_in_photo: localRec.checkInPhoto,
-                        location_name: localRec.checkInGps || `GPS: 28.5245, 77.2066`,
-                      }),
-                    }).catch(() => {});
+                    // Only retry offline-queued check-in if we have real saved coordinates (never fake 28.5245, 77.2066)
+                    if (localRec.pendingSync && localRec.latitude && localRec.longitude) {
+                      (async () => {
+                        try {
+                          const syncInRes = await fetch(`${baseUrl}/attendance/check-in`, {
+                            method: 'POST',
+                            headers: { ...headers, 'x-user-id': userId },
+                            body: JSON.stringify({
+                              userId,
+                              employeeId: userId,
+                              latitude: localRec.latitude,
+                              longitude: localRec.longitude,
+                              gps_accuracy_m: localRec.accuracy || 10,
+                              check_in_photo: localRec.checkInPhoto,
+                              location_name: localRec.checkInGps || `GPS: ${Number(localRec.latitude).toFixed(4)}, ${Number(localRec.longitude).toFixed(4)}`,
+                              check_in_at: localRec.checkInAtIso,
+                            }),
+                          });
+                          if (syncInRes.ok && localRec.checkedOut && !localRec.isCheckOutSyncedWithServer && localRec.checkOutLat && localRec.checkOutLng) {
+                            await fetch(`${baseUrl}/attendance/check-out`, {
+                              method: 'POST',
+                              headers: { ...headers, 'x-user-id': userId },
+                              body: JSON.stringify({
+                                userId,
+                                employeeId: userId,
+                                latitude: localRec.checkOutLat,
+                                longitude: localRec.checkOutLng,
+                                gps_accuracy_m: localRec.checkOutAccuracy || 12,
+                                check_out_at: localRec.checkOutAtIso,
+                              }),
+                            }).catch(() => {});
+                          }
+                        } catch {}
+                      })();
+                    }
 
                     return;
                   }
@@ -314,7 +335,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
 
       const photoKey = `photo_att_in_${Date.now()}`;
 
-      
+      const checkInAtIso = new Date().toISOString();
       let lateMsg = '';
       let isSyncedWithServer = false;
       try {
@@ -333,6 +354,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
             check_in_photo: photoPayload,
             location_name: `GPS: ${lat.toFixed(4)}, ${lon.toFixed(4)}`,
             photo_key: photoKey,
+            check_in_at: checkInAtIso,
           }),
         });
 
@@ -345,6 +367,13 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
           } else {
             setLateEntryNotice('On-Time Entry');
           }
+        } else if (res.status >= 400 && res.status < 500) {
+          const errBody = await res.json().catch(() => ({}));
+          Alert.alert(
+            'Punch-In Rejected',
+            errBody?.message || `Server rejected punch-in (HTTP ${res.status}). Please try again.`,
+          );
+          return;
         } else {
           console.warn('Backend check-in notice, HTTP status:', res.status);
         }
@@ -362,11 +391,13 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
         JSON.stringify({
           checkedIn: true,
           checkInTime: nowStr,
+          checkInAtIso,
           checkInGps: gpsFormatted,
           checkInPhoto: photoPayload,
           checkedOut: false,
           checkOutTime: null,
           isSyncedWithServer,
+          pendingSync: !isSyncedWithServer,
           latitude: lat,
           longitude: lon,
           accuracy,
@@ -399,7 +430,9 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
       const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const gpsFormatted = `GPS: ${lat.toFixed(4)}, ${lon.toFixed(4)} (±${accuracy}m)`;
 
+      const checkOutAtIso = new Date().toISOString();
       let earlyMsg = '';
+      let isCheckOutSyncedWithServer = false;
       try {
         const baseUrl = await ApiConfig.getBaseUrl();
         const headers = await ApiConfig.getAuthHeaders(userId);
@@ -413,14 +446,23 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
             longitude: lon,
             gps_accuracy_m: accuracy,
             photo_key: `photo_att_out_${Date.now()}`,
+            check_out_at: checkOutAtIso,
           }),
         });
         if (res.ok) {
+          isCheckOutSyncedWithServer = true;
           const data = await res.json();
           if (data.early_minutes && data.early_minutes > 0) {
             earlyMsg = `Early Punch Out — ${data.early_minutes} minutes`;
             setEarlyExitNotice(earlyMsg);
           }
+        } else if (res.status >= 400 && res.status < 500) {
+          const errBody = await res.json().catch(() => ({}));
+          Alert.alert(
+            'Punch-Out Rejected',
+            errBody?.message || `Server rejected punch-out (HTTP ${res.status}).`,
+          );
+          return;
         }
       } catch {
         // Safe offline queue
@@ -433,17 +475,28 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
       
       const currentPhoto = selfiePhoto?.uri || (selfiePhoto?.base64 ? (selfiePhoto.base64.startsWith('data:') ? selfiePhoto.base64 : `data:image/jpeg;base64,${selfiePhoto.base64}`) : null);
 
-      
+      let prevLocal: any = {};
+      try {
+        const prevRaw = await AsyncStorage.getItem(ATTENDANCE_KEY);
+        if (prevRaw) prevLocal = JSON.parse(prevRaw) || {};
+      } catch {}
+
       await AsyncStorage.setItem(
         ATTENDANCE_KEY,
         JSON.stringify({
+          ...prevLocal,
           checkedIn: true,
           checkInTime,
           checkInGps,
           checkInPhoto: currentPhoto,
           checkedOut: true,
           checkOutTime: nowStr,
+          checkOutAtIso,
           checkOutGps: gpsFormatted,
+          checkOutLat: lat,
+          checkOutLng: lon,
+          checkOutAccuracy: accuracy,
+          isCheckOutSyncedWithServer,
           userId,
           date: todayStr,
         }),

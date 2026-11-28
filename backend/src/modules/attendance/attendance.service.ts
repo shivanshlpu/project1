@@ -182,13 +182,19 @@ export class AttendanceService implements OnModuleInit {
     }
 
     const accuracy = dto.gps_accuracy_m ?? 10;
-    if (accuracy > 150) {
-      throw new BadRequestException(
-        `GPS accuracy insufficient (±${accuracy}m). Must be <= 150m for verification.`,
-      );
-    }
 
-    const now = new Date();
+    // Preserve original punch-in timestamp if synced from offline queue on the same day
+    let now = new Date();
+    if (dto.check_in_at) {
+      const parsedIn = new Date(dto.check_in_at);
+      if (
+        !isNaN(parsedIn.getTime()) &&
+        parsedIn.toISOString().split('T')[0] === todayStr &&
+        parsedIn.getTime() <= Date.now() + 60_000
+      ) {
+        now = parsedIn;
+      }
+    }
     const settings = this.db.attendanceSettings;
 
     // Calculate Late Entry accurately in IST (§24)
@@ -274,7 +280,20 @@ export class AttendanceService implements OnModuleInit {
       );
     }
 
-    const now = new Date();
+    // Preserve original punch-out timestamp if synced from offline queue on the same day
+    let now = new Date();
+    if (dto.check_out_at) {
+      const parsedOut = new Date(dto.check_out_at);
+      const inMs = new Date(record.check_in_at).getTime();
+      if (
+        !isNaN(parsedOut.getTime()) &&
+        parsedOut.toISOString().split('T')[0] === todayStr &&
+        parsedOut.getTime() >= inMs &&
+        parsedOut.getTime() <= Date.now() + 60_000
+      ) {
+        now = parsedOut;
+      }
+    }
     const settings = this.db.attendanceSettings;
 
     // Calculate Early Punch-Out accurately in IST (§24)
