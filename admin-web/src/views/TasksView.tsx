@@ -354,6 +354,23 @@ export const TasksView: React.FC<TasksViewProps> = ({
     return () => window.removeEventListener('ahtri_locations_updated', handleLocUpdate);
   }, []);
 
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem('ahtri_pending_open_assign_task') === '1') {
+        sessionStorage.removeItem('ahtri_pending_open_assign_task');
+        handleOpenCreateModal('saved');
+      }
+    } catch {}
+    const onOpenAssignModal = () => {
+      try {
+        sessionStorage.removeItem('ahtri_pending_open_assign_task');
+      } catch {}
+      handleOpenCreateModal('saved');
+    };
+    window.addEventListener('ahtri_open_assign_task_modal', onOpenAssignModal);
+    return () => window.removeEventListener('ahtri_open_assign_task_modal', onOpenAssignModal);
+  });
+
   
   const getLocationsInZone = (zone: TerritoryZone) => {
     return savedLocations.filter((loc) => {
@@ -1343,10 +1360,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
       >
         <div style={{ flex: '1 1 280px', minWidth: 0 }}>
           <h2 style={{ margin: '0 0 4px 0', fontSize: '18px', fontWeight: '800', color: '#0F172A' }}>
-            MR Task Agenda & Secret Duration Tracking
+            Field Task Dispatch & Visit Tracking
           </h2>
           <p style={{ margin: 0, fontSize: '12px', color: '#64748B' }}>
-            Assign tasks to registered MRs. Only the assigned member sees their task. Meeting durations and booked orders are tracked here for owner review.
+            Assign field calls to registered MRs. Each representative sees only their assigned visits, while durations and booked orders sync here.
           </p>
         </div>
 
@@ -1431,12 +1448,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
               background: '#FFFFFF',
               borderRadius: '8px',
               border: '1px solid #E2E8F0',
-              padding: '12px 16px',
+              padding: '12px 14px',
               display: 'flex',
               alignItems: 'center',
-              gap: '10px',
-              overflowX: 'auto',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+              flexWrap: 'wrap' as const,
+              gap: '8px',
             }}
           >
             <div style={{ fontSize: '12px', fontWeight: '800', color: '#64748B', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '6px', marginRight: '4px' }}>
@@ -2300,36 +2316,25 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <select
             value={filterSource}
             onChange={(e) => setFilterSource(e.target.value as any)}
-            style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px', background: '#FFFFFF', flex: '1 1 auto', minWidth: 0 }}
+            style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px', background: '#FFFFFF', flex: '1 1 auto', minWidth: 0, minHeight: '44px' }}
           >
             <option value="ALL">All Sources</option>
-            <option value="TourPlan">🗺️ Tour Plan Generated</option>
-            <option value="Manual">👤 Manually Assigned</option>
+            <option value="TourPlan">Tour Plan Generated</option>
+            <option value="Manual">Manually Assigned</option>
           </select>
         </div>
 
-        {tasks.length > 0 && (
+        {(filterMr !== 'ALL' || filterStatus !== 'ALL' || filterSource !== 'ALL') && (
           <button
             type="button"
-            onClick={handleClearAllTasks}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 12px',
-              borderRadius: '6px',
-              border: '1px solid #FCA5A5',
-              background: '#FEF2F2',
-              color: '#DC2626',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              marginLeft: 'auto',
+            className="btn-enterprise secondary"
+            onClick={() => {
+              setFilterMr('ALL');
+              setFilterStatus('ALL');
+              setFilterSource('ALL');
             }}
-            title="Permanently delete all task data to start fresh"
           >
-            <Trash2 size={13} />
-            Delete All Task Data ({tasks.length})
+            Reset Filters
           </button>
         )}
       </div>
@@ -2606,8 +2611,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
             Live Geofence Verification Audit Log
           </h3>
         </div>
-        <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-        <table style={{ width: '100%', minWidth: '700px', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
+        <div className="desktop-table-view" style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
           <thead>
             <tr style={{ background: '#F8FAFC', borderBottom: '1px solid #E2E8F0', color: '#64748B' }}>
               <th style={{ padding: '8px 12px' }}>Task Title</th>
@@ -2625,8 +2630,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 <td style={{ padding: '10px 12px', fontWeight: '600' }}>{log.task_title}</td>
                 <td style={{ padding: '10px 12px' }}>{log.mr_name}</td>
                 <td style={{ padding: '10px 12px' }}>{log.type}</td>
-                <td style={{ padding: '10px 12px' }}>{log.distance_m}m</td>
-                <td style={{ padding: '10px 12px' }}>±{log.gps_accuracy_m}m</td>
+                <td style={{ padding: '10px 12px' }} className="tabular-nums">{log.distance_m}m</td>
+                <td style={{ padding: '10px 12px' }} className="tabular-nums">±{log.gps_accuracy_m}m</td>
                 <td style={{ padding: '10px 12px' }}>
                   <span
                     style={{
@@ -2647,7 +2652,51 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </tbody>
         </table>
         </div>
+
+        {/* Mobile Geofence Verification Audit Cards */}
+        <div className="mobile-card-view">
+          <div className="mobile-record-list" style={{ padding: 0 }}>
+            {verificationLogs.map((log) => (
+              <div key={log.id} className="mobile-record-card">
+                <div className="mobile-record-header">
+                  <div className="mobile-record-title">{log.task_title}</div>
+                  <span className={`status-pill ${log.verified ? 'success' : 'alert'}`}>
+                    {log.verified ? 'Verified On-Site' : 'Rejected'}
+                  </span>
+                </div>
+                <div className="mobile-record-meta">
+                  <div><strong>Rep:</strong> {log.mr_name}</div>
+                  <div><strong>Event:</strong> {log.type}</div>
+                  <div className="tabular-nums"><strong>Distance:</strong> {log.distance_m}m (±{log.gps_accuracy_m}m)</div>
+                  <div><strong>Time:</strong> {formatDateTimeDDMMYYYY(log.timestamp)}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
+
+      {/* Separated Danger Zone for Bulk Deletion */}
+      {tasks.length > 0 && (
+        <div className="danger-zone-panel">
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 700, color: '#991B1B' }}>
+              Bulk Task Reset ({tasks.length} tasks)
+            </div>
+            <div style={{ fontSize: '12px', color: '#7F1D1D' }}>
+              Permanently deletes all assigned and completed task records. Use with caution.
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn-enterprise danger"
+            onClick={handleClearAllTasks}
+          >
+            <Trash2 size={14} />
+            Delete All Task Data ({tasks.length})
+          </button>
+        </div>
+      )}
 
       {/* RE-ARCHITECTED SPLIT ENTERPRISE MODAL: EMBEDDED LIVE MAP + STRUCTURED FORM */}
       {isCreateModalOpen && (
@@ -2895,13 +2944,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   {/* Leaflet Map DOM Node */}
                   <div ref={mapContainerRef} style={{ width: '100%', height: '100%' }} />
 
-                {/* Collapsible Pin Details Card */}
+                {/* Collapsible Pin Details Card (offset clear of Leaflet zoom bar) */}
                 <div
                   style={{
                     position: 'absolute',
-                    bottom: 14,
-                    left: 14,
-                    right: 14,
+                    bottom: 12,
+                    left: 56,
+                    right: 12,
                     zIndex: 400,
                     pointerEvents: 'auto',
                   }}

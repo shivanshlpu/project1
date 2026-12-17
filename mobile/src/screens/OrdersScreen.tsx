@@ -16,6 +16,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ApiConfig } from '../services/apiConfig';
 import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormatter';
+import { MobileScreenHeader } from '../components/MobileScreenHeader';
 
 export interface OrderItem {
   product_id?: string;
@@ -363,46 +364,29 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 
   return (
     <View style={styles.container}>
-      {/* Top Header */}
-      <View style={styles.topHeader}>
-        <View style={styles.headerNavRow}>
-          {onBack ? (
-            <TouchableOpacity onPress={onBack} style={styles.backBtn} activeOpacity={0.7}>
-              <Text style={styles.backBtnText}>← Back</Text>
-            </TouchableOpacity>
-          ) : <View />}
-
-          <TouchableOpacity
-            style={styles.newOrderBtn}
-            onPress={() => setShowCreateModal(true)}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.newOrderBtnText}>+ New Order</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>Field Orders & Deliveries</Text>
-          <Text style={styles.headerSubtitle}>
-            {currentUserHqName} • {orders.length} Total Orders
-          </Text>
-        </View>
-      </View>
+      {/* Unified Sub-Screen Header */}
+      <MobileScreenHeader
+        title="Field Orders & Deliveries"
+        subtitle={`${currentUserHqName} • ${orders.length} Total Orders`}
+        onBack={onBack}
+        rightActionLabel="+ New Order"
+        onRightAction={() => setShowCreateModal(true)}
+      />
 
       {/* Notice Banner explaining the workflow */}
       <View style={styles.infoBanner}>
-        <Text style={styles.infoBannerIcon}>💡</Text>
         <Text style={styles.infoBannerText}>
-          Stock remains paused until delivered. Deductions from inventory occur only upon successful delivery.
+          Stock stays reserved until delivered. HQ inventory updates only after delivery confirmation.
         </Text>
       </View>
 
-      {/* Filter Tabs */}
+      {/* Filter Tabs (Wrap cleanly at 320px-430px without clipping) */}
       <View style={styles.filterRow}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
+        <View style={styles.filterScroll}>
           <TouchableOpacity
             style={[styles.filterChip, filterTab === 'ALL' && styles.filterChipActive]}
             onPress={() => setFilterTab('ALL')}
+            activeOpacity={0.75}
           >
             <Text style={[styles.filterChipText, filterTab === 'ALL' && styles.filterChipTextActive]}>
               All ({orders.length})
@@ -412,30 +396,33 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
           <TouchableOpacity
             style={[styles.filterChip, filterTab === 'PENDING' && styles.filterChipActiveAmber]}
             onPress={() => setFilterTab('PENDING')}
+            activeOpacity={0.75}
           >
             <Text style={[styles.filterChipText, filterTab === 'PENDING' && styles.filterChipTextAmber]}>
-              ⏳ Pending Delivery ({pendingCount})
+              Pending ({pendingCount})
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.filterChip, filterTab === 'DELIVERED' && styles.filterChipActiveGreen]}
             onPress={() => setFilterTab('DELIVERED')}
+            activeOpacity={0.75}
           >
             <Text style={[styles.filterChipText, filterTab === 'DELIVERED' && styles.filterChipTextGreen]}>
-              🚚 Delivered ({deliveredCount})
+              Delivered ({deliveredCount})
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.filterChip, filterTab === 'ACCEPTED' && styles.filterChipActiveBlue]}
             onPress={() => setFilterTab('ACCEPTED')}
+            activeOpacity={0.75}
           >
             <Text style={[styles.filterChipText, filterTab === 'ACCEPTED' && styles.filterChipTextBlue]}>
-              ✅ Accepted by HQ ({acceptedCount})
+              HQ Accepted ({acceptedCount})
             </Text>
           </TouchableOpacity>
-        </ScrollView>
+        </View>
       </View>
 
       {/* Search Input */}
@@ -944,21 +931,25 @@ const styles = StyleSheet.create({
   },
   filterRow: {
     backgroundColor: '#FFFFFF',
-    paddingVertical: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
   },
   filterScroll: {
-    paddingHorizontal: 12,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   filterChip: {
+    minHeight: 44,
     backgroundColor: '#F1F5F9',
-    paddingVertical: 6,
+    paddingVertical: 10,
     paddingHorizontal: 12,
-    borderRadius: 20,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    justifyContent: 'center',
   },
   filterChipActive: {
     backgroundColor: '#0F172A',
@@ -1011,8 +1002,9 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    paddingVertical: 8,
-    fontSize: 12,
+    minHeight: 44,
+    paddingVertical: 10,
+    fontSize: 13,
     color: '#0F172A',
   },
   clearSearchText: {

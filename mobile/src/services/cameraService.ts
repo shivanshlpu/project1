@@ -1,7 +1,8 @@
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as FileSystem from 'expo-file-system';
-import { Alert, Linking, PermissionsAndroid, Platform } from 'react-native';
+import * as ReactNative from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 
 export interface PhotoResult {
   uri: string;
@@ -43,7 +44,8 @@ export const CameraService = {
       }
 
       // expo-image-picker on Android < 13 (API < 33) requires WRITE_EXTERNAL_STORAGE in addition to CAMERA
-      if (Platform.OS === 'android' && Number(Platform.Version) < 33) {
+      const PermissionsAndroid = (ReactNative as any).PermissionsAndroid;
+      if (Platform.OS === 'android' && Number(Platform.Version) < 33 && PermissionsAndroid) {
         const storageResult = await PermissionsAndroid.request(
           PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
           {

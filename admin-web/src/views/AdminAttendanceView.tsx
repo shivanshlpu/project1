@@ -433,16 +433,6 @@ export const AdminAttendanceView: React.FC = () => {
 
           <button
             className="btn-enterprise secondary"
-            onClick={handleClearAllAttendance}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, whiteSpace: 'nowrap', color: '#DC2626', borderColor: '#FCA5A5' }}
-            title="Clear all attendance records"
-          >
-            <Trash2 size={14} color="#DC2626" />
-            <span>Clear All Data</span>
-          </button>
-
-          <button
-            className="btn-enterprise secondary"
             onClick={fetchAttendance}
             style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, whiteSpace: 'nowrap' }}
           >
@@ -483,7 +473,7 @@ export const AdminAttendanceView: React.FC = () => {
       </div>
 
       {/* KPI Highlight Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 20 }}>
+      <div className="attendance-kpi-grid">
         <div style={{ background: '#FFFFFF', padding: '14px 18px', borderRadius: 8, border: '1px solid #BBF7D0', boxShadow: 'var(--shadow-xs)' }}>
           <span style={{ fontSize: 11, fontWeight: 700, color: '#15803D', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22C55E', display: 'inline-block' }}></span>
@@ -694,8 +684,9 @@ export const AdminAttendanceView: React.FC = () => {
             </p>
           </div>
         ) : (
-          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-            <table style={{ width: '100%', minWidth: 800, borderCollapse: 'collapse', textAlign: 'left', fontSize: 12.5 }}>
+          <>
+          <div className="desktop-table-view" style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 12.5 }}>
               <thead>
                 <tr style={{ background: '#F8FAFC', borderBottom: '1px solid var(--color-border)' }}>
                   <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Date</th>
@@ -1007,7 +998,86 @@ export const AdminAttendanceView: React.FC = () => {
               </tbody>
             </table>
           </div>
+
+          {/* Mobile Attendance Card List (<= 768px) */}
+          <div className="mobile-card-view">
+            <div className="mobile-record-list">
+              {records.map((rec, idx) => {
+                const todayStr = new Date().toISOString().split('T')[0];
+                const isMissingPunchOut = rec.check_in_at && !rec.check_out_at && rec.date !== todayStr;
+                const isActiveShift = !!(rec.check_in_at && !rec.check_out_at && rec.date === todayStr);
+                const inTimeStr = rec.check_in_at
+                  ? new Date(rec.check_in_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                  : '—';
+                const outTimeStr = rec.check_out_at
+                  ? new Date(rec.check_out_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                  : isMissingPunchOut
+                  ? 'Missing Punch-Out'
+                  : 'Active Shift';
+                const repName = rec.user_name && rec.user_name !== 'Unknown'
+                  ? rec.user_name
+                  : mrs.find((m) => m.id === rec.user_id)?.name || 'Field Rep';
+
+                return (
+                  <div key={`mob-att-${rec.id || idx}`} className="mobile-record-card">
+                    <div className="mobile-record-header">
+                      <div>
+                        <div className="mobile-record-title">{repName}</div>
+                        <div style={{ fontSize: '12px', color: '#1A3C6E', fontWeight: 600 }}>
+                          {formatDateDDMMYYYY(rec.date)}
+                        </div>
+                      </div>
+                      <span className={`status-pill ${isMissingPunchOut ? 'alert' : isActiveShift ? 'success' : rec.check_out_at ? 'info' : 'warning'}`}>
+                        {isMissingPunchOut ? 'Missing Out' : isActiveShift ? 'On Duty' : rec.check_out_at ? 'Completed' : rec.status}
+                      </span>
+                    </div>
+                    <div className="mobile-record-meta">
+                      <div><strong>Punch In:</strong> {inTimeStr}</div>
+                      <div><strong>Punch Out:</strong> {outTimeStr}</div>
+                      <div><strong>Deviation:</strong> {rec.late_minutes && rec.late_minutes > 0 ? `Late ${rec.late_minutes}m` : 'On Time'}</div>
+                      <div><strong>GPS:</strong> {rec.is_mocked ? 'Flagged Mock GPS' : 'Verified'}</div>
+                    </div>
+                    {rec.check_in_photo && (
+                      <div className="mobile-record-actions">
+                        <button
+                          type="button"
+                          className="btn-enterprise secondary sm"
+                          onClick={() =>
+                            setPreviewPhoto({
+                              url: rec.check_in_photo!,
+                              userName: repName,
+                              date: rec.date,
+                              time: inTimeStr,
+                              locationName: rec.check_in_location_name,
+                              gpsCoords: rec.check_in_lat
+                                ? `${rec.check_in_lat.toFixed(4)}° N, ${rec.check_in_lng?.toFixed(4)}° E`
+                                : undefined,
+                              photoPurged: false,
+                            })
+                          }
+                        >
+                          <Camera size={13} /> View Selfie Photo
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          </>
         )}
+      </div>
+
+      {/* Separated Danger Zone */}
+      <div className="danger-zone-panel">
+        <div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: '#991B1B' }}>Attendance Data Reset</div>
+          <div style={{ fontSize: 12, color: '#7F1D1D' }}>Permanently clears all logged attendance history.</div>
+        </div>
+        <button type="button" className="btn-enterprise danger" onClick={handleClearAllAttendance}>
+          <Trash2 size={14} /> Clear All Data
+        </button>
       </div>
 
       {/* MODAL: Attendance Time Settings (§22) */}

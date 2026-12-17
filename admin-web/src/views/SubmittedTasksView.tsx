@@ -749,7 +749,7 @@ export const SubmittedTasksView: React.FC = () => {
 
       {/* Dedicated Listing Table */}
       <div className="enterprise-table-wrapper tasks-desktop-table" style={{ border: '1px solid #E2E8F0', borderRadius: '8px', overflowX: 'auto' }}>
-        <table className="enterprise-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', minWidth: '820px' }}>
+        <table className="enterprise-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
           <thead>
             <tr style={{ background: '#F1F5F9', borderBottom: '1px solid #CBD5E1' }}>
               <th style={{ padding: '10px 14px', textAlign: 'left', fontWeight: '700', color: '#334155' }}>Task Title & Detailing Call</th>

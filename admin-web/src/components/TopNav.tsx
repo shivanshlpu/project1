@@ -189,16 +189,15 @@ export const TopNav: React.FC<TopNavProps> = ({
               className="company-badge"
               style={{
                 background: '#FFFFFF',
-                borderRadius: '8px',
+                borderRadius: '6px',
                 width: '36px',
                 height: '36px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                boxShadow: '0 2px 6px rgba(0, 0, 0, 0.12)',
                 flexShrink: 0,
                 border: '1px solid #E2E8F0',
-                padding: '2px',
+                padding: '3px',
                 overflow: 'hidden',
               }}
             >
@@ -467,12 +466,12 @@ export const TopNav: React.FC<TopNavProps> = ({
               aria-label="User Account Menu"
               title={managerName}
               style={{
-                width: '32px',
-                height: '32px',
-                borderRadius: '50%',
+                width: '40px',
+                height: '44px',
+                borderRadius: '8px',
                 background: '#0B2545',
                 color: '#FFFFFF',
-                fontSize: '11px',
+                fontSize: '11.5px',
                 fontWeight: '700',
                 display: 'flex',
                 alignItems: 'center',
@@ -480,7 +479,6 @@ export const TopNav: React.FC<TopNavProps> = ({
                 border: mobileMenuOpen ? '2px solid #0F8B5A' : '1.5px solid #CBD5E1',
                 cursor: 'pointer',
                 flexShrink: 0,
-                boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
               }}
             >
               {managerName

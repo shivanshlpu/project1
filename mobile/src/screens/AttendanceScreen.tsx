@@ -575,22 +575,25 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
           <TouchableOpacity
             style={[styles.topSegmentBtn, styles.topSegmentBtnInactive]}
             onPress={() => setSubTab('punch')}
+            activeOpacity={0.75}
           >
-            <Text style={styles.topSegmentText}>Daily Geo-Punch</Text>
+            <Text style={styles.topSegmentText} numberOfLines={1}>Daily Punch</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.topSegmentBtn, styles.topSegmentBtnInactive]}
             onPress={() => setSubTab('history')}
+            activeOpacity={0.75}
           >
-            <Text style={styles.topSegmentText}>My Attendance Log</Text>
+            <Text style={styles.topSegmentText} numberOfLines={1}>Shift Log</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.topSegmentBtn, styles.topSegmentBtnActive]}
             onPress={() => setSubTab('leave')}
+            activeOpacity={0.75}
           >
-            <Text style={styles.topSegmentTextActive}>Apply for Leave</Text>
+            <Text style={styles.topSegmentTextActive} numberOfLines={1}>Apply Leave</Text>
           </TouchableOpacity>
         </View>
 
@@ -609,22 +612,25 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
           <TouchableOpacity
             style={[styles.topSegmentBtn, styles.topSegmentBtnInactive]}
             onPress={() => setSubTab('punch')}
+            activeOpacity={0.75}
           >
-            <Text style={styles.topSegmentText}>Daily Geo-Punch</Text>
+            <Text style={styles.topSegmentText} numberOfLines={1}>Daily Punch</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.topSegmentBtn, styles.topSegmentBtnActive]}
             onPress={() => setSubTab('history')}
+            activeOpacity={0.75}
           >
-            <Text style={styles.topSegmentTextActive}>My Attendance Log</Text>
+            <Text style={styles.topSegmentTextActive} numberOfLines={1}>Shift Log</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.topSegmentBtn, styles.topSegmentBtnInactive]}
             onPress={() => setSubTab('leave')}
+            activeOpacity={0.75}
           >
-            <Text style={styles.topSegmentText}>Apply for Leave</Text>
+            <Text style={styles.topSegmentText} numberOfLines={1}>Apply Leave</Text>
           </TouchableOpacity>
         </View>
 
@@ -634,8 +640,11 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
         </View>
 
         {attendanceHistory.length === 0 ? (
-          <View style={{ backgroundColor: '#FFFFFF', padding: 24, borderRadius: 12, alignItems: 'center' }}>
-            <Text style={{ fontSize: 13, color: '#64748B' }}>No past attendance records found.</Text>
+          <View style={{ backgroundColor: '#FFFFFF', padding: 28, borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0', alignItems: 'center' }}>
+            <Text style={{ fontSize: 15, fontWeight: '800', color: '#0F172A', marginBottom: 6 }}>No Attendance Records Yet</Text>
+            <Text style={{ fontSize: 12.5, color: '#475569', textAlign: 'center', lineHeight: 18 }}>
+              When you capture a live photo and tap Punch In on Daily Punch, your shift logs and GPS timestamps will appear here.
+            </Text>
           </View>
         ) : (
           attendanceHistory.map((rec: any, idx: number) => {
@@ -741,54 +750,54 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
         <TouchableOpacity
           style={[styles.topSegmentBtn, styles.topSegmentBtnActive]}
           onPress={() => setSubTab('punch')}
+          activeOpacity={0.75}
         >
-          <Text style={styles.topSegmentTextActive}>Daily Geo-Punch</Text>
+          <Text style={styles.topSegmentTextActive} numberOfLines={1}>Daily Punch</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           style={[styles.topSegmentBtn, styles.topSegmentBtnInactive]}
           onPress={() => setSubTab('history')}
+          activeOpacity={0.75}
         >
-          <Text style={styles.topSegmentText}>My Attendance Log</Text>
+          <Text style={styles.topSegmentText} numberOfLines={1}>Shift Log</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           style={[styles.topSegmentBtn, styles.topSegmentBtnInactive]}
           onPress={() => setSubTab('leave')}
+          activeOpacity={0.75}
         >
-          <Text style={styles.topSegmentText}>Apply for Leave</Text>
+          <Text style={styles.topSegmentText} numberOfLines={1}>Apply Leave</Text>
         </TouchableOpacity>
       </View>
 
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Field Attendance & In/Out Log</Text>
-        <Text style={styles.headerSub}>Live camera verification in work attire &amp; GPS geofence</Text>
-      </View>
-
-      {/* Attendance & Dress Code Notice Card with Policy Link */}
+      {/* Compact Single-Row Attire & Policy Strip */}
       <View style={styles.reassuranceCard}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-            <Text style={{ fontSize: 16 }}>👔</Text>
-            <Text style={styles.reassuranceTitle}>Full Dress &amp; ID Card Required</Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.reassuranceTitle}>Work Attire &amp; ID Photo Required</Text>
+            <Text style={styles.reassuranceBody} numberOfLines={1}>
+              Live photo + GPS verified on every punch
+            </Text>
           </View>
           <TouchableOpacity
             onPress={() => setShowPolicyModal(true)}
+            activeOpacity={0.75}
             style={{
-              paddingVertical: 5,
-              paddingHorizontal: 10,
-              backgroundColor: '#EEF2FF',
-              borderRadius: 6,
+              minHeight: 44,
+              paddingVertical: 10,
+              paddingHorizontal: 14,
+              backgroundColor: '#FFFFFF',
+              borderRadius: 8,
               borderWidth: 1,
-              borderColor: '#C7D2FE',
+              borderColor: '#BFDBFE',
+              justifyContent: 'center',
             }}
           >
-            <Text style={{ fontSize: 11, fontWeight: '700', color: '#4338CA' }}>View Policy 📋</Text>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: '#1A3C6E' }}>View Policy</Text>
           </TouchableOpacity>
         </View>
-        <Text style={styles.reassuranceBody}>
-          Every attendance punch requires a live photo in full formal attire with your company ID card clearly visible. Location is verified automatically.
-        </Text>
       </View>
 
       <View style={styles.card}>
@@ -841,15 +850,15 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
         {/* Shift Timings Grid (In-Time and Out-Time) */}
         <View style={styles.timingGrid}>
           <View style={[styles.timingTile, checkedIn ? styles.timingTileActive : {}]}>
-            <Text style={styles.timingLabel}>In-Time (Punch In)</Text>
+            <Text style={styles.timingLabel} numberOfLines={1}>In Time</Text>
             <Text style={[styles.timingVal, checkedIn ? { color: '#0F8B5A' } : {}]}>
-              {checkInTime || 'Not punched in'}
+              {checkInTime || 'Pending'}
             </Text>
           </View>
           <View style={[styles.timingTile, checkedOut ? styles.timingTileActive : {}]}>
-            <Text style={styles.timingLabel}>Out-Time (Punch Out)</Text>
+            <Text style={styles.timingLabel} numberOfLines={1}>Out Time</Text>
             <Text style={[styles.timingVal, checkedOut ? { color: '#0052cc' } : {}]}>
-              {checkOutTime || (checkedIn ? 'Pending end of day' : 'Not punched out')}
+              {checkOutTime || (checkedIn ? 'End of day' : 'Pending')}
             </Text>
           </View>
         </View>
@@ -875,14 +884,11 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
               <TouchableOpacity
                 style={styles.cameraTriggerBtn}
                 onPress={handleTakeSelfie}
+                activeOpacity={0.75}
               >
-                <Text style={styles.cameraTriggerIcon}>📷</Text>
-                <Text style={styles.cameraTriggerText}>Click Photo (Full Dress &amp; ID Card)</Text>
-                <Text style={[styles.cameraTriggerSub, { fontWeight: '600', color: '#1E40AF', marginTop: 4 }]}>
-                  Stand properly in full uniform with your company ID card clearly visible.
-                </Text>
-                <Text style={[styles.cameraTriggerSub, { fontSize: 10, color: '#64748B', marginTop: 2 }]}>
-                  Live camera verification &amp; GPS geotag required.
+                <Text style={styles.cameraTriggerText}>Take Live Photo (Attire &amp; ID Card)</Text>
+                <Text style={[styles.cameraTriggerSub, { fontWeight: '600', color: '#1A3C6E', marginTop: 4 }]}>
+                  Stand in formal attire with your company ID card clearly visible.
                 </Text>
               </TouchableOpacity>
             )}
@@ -1052,31 +1058,28 @@ const styles = StyleSheet.create({
   headerSub: { fontSize: 13, color: '#64748B', marginTop: 2 },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 20,
+    borderRadius: 12,
+    padding: 16,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    elevation: 3,
-    shadowColor: '#0B2545',
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
   },
-  statusBox: { alignItems: 'center', marginBottom: 20 },
+  statusBox: { alignItems: 'center', marginBottom: 12 },
   statusLabel: { fontSize: 11, fontWeight: '700', color: '#64748B', textTransform: 'uppercase', letterSpacing: 0.5 },
-  statusValue: { fontSize: 17, fontWeight: '800', marginTop: 4 },
-  statusSub: { fontSize: 12, color: '#64748B', marginTop: 4 },
+  statusValue: { fontSize: 16, fontWeight: '800', marginTop: 4 },
+  statusSub: { fontSize: 11.5, color: '#64748B', marginTop: 3, textAlign: 'center' },
   selfieSection: {
-    marginBottom: 18,
+    marginBottom: 12,
     alignItems: 'center',
   },
   cameraTriggerBtn: {
     width: '100%',
+    minHeight: 72,
     backgroundColor: '#F8FAFC',
     borderWidth: 1.5,
     borderColor: '#CBD5E1',
     borderStyle: 'dashed',
-    borderRadius: 12,
-    padding: 16,
+    borderRadius: 10,
+    padding: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1103,11 +1106,15 @@ const styles = StyleSheet.create({
   },
   retakeBtn: {
     backgroundColor: '#F1F5F9',
-    paddingVertical: 5,
-    paddingHorizontal: 12,
-    borderRadius: 16,
+    minHeight: 44,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    justifyContent: 'center',
   },
-  retakeBtnText: { fontSize: 11, fontWeight: '600', color: '#475569' },
+  retakeBtnText: { fontSize: 12.5, fontWeight: '700', color: '#334155' },
   recordBox: {
     backgroundColor: '#E8F5E9',
     padding: 14,
@@ -1131,47 +1138,42 @@ const styles = StyleSheet.create({
   loadingText: { fontSize: 13, color: '#475569', fontWeight: '600' },
   btnIn: {
     backgroundColor: '#0F8B5A',
-    paddingVertical: 14,
-    borderRadius: 10,
+    minHeight: 48,
+    paddingVertical: 13,
+    borderRadius: 8,
     alignItems: 'center',
-    marginTop: 8,
-    shadowColor: '#0F8B5A',
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 3,
+    justifyContent: 'center',
+    marginTop: 4,
   },
   btnOut: {
-    backgroundColor: '#0B2545',
-    paddingVertical: 14,
-    borderRadius: 10,
+    backgroundColor: '#1A3C6E',
+    minHeight: 48,
+    paddingVertical: 13,
+    borderRadius: 8,
     alignItems: 'center',
-    marginTop: 8,
-    shadowColor: '#0B2545',
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 3,
+    justifyContent: 'center',
+    marginTop: 4,
   },
-  btnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
+  btnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
   topSegmentBar: {
     flexDirection: 'row',
     backgroundColor: '#E2E8F0',
     borderRadius: 8,
-    padding: 3,
-    marginBottom: 12,
+    padding: 4,
+    gap: 4,
+    marginBottom: 10,
   },
   topSegmentBtn: {
     flex: 1,
-    paddingVertical: 9,
+    minHeight: 44,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
     alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: 6,
   },
   topSegmentBtnActive: {
     backgroundColor: '#1A3C6E',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.12,
-    shadowRadius: 2,
-    elevation: 2,
   },
   topSegmentBtnInactive: {
     backgroundColor: 'transparent',
@@ -1179,20 +1181,22 @@ const styles = StyleSheet.create({
   topSegmentText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#64748B',
+    color: '#475569',
+    textAlign: 'center',
   },
   topSegmentTextActive: {
     fontSize: 12,
     fontWeight: '800',
     color: '#FFFFFF',
+    textAlign: 'center',
   },
   reassuranceCard: {
     backgroundColor: '#EFF6FF',
     borderWidth: 1,
     borderColor: '#BFDBFE',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 16,
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 10,
   },
   reassuranceTitle: {
     fontSize: 13,
@@ -1289,6 +1293,10 @@ const styles = StyleSheet.create({
     color: '#0F172A',
   },
   policyModalCloseBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
     padding: 6,
   },
   policyModalCloseText: {
@@ -1317,9 +1325,11 @@ const styles = StyleSheet.create({
   },
   policyAgreeBtn: {
     backgroundColor: '#0F8B5A',
+    minHeight: 46,
     paddingVertical: 12,
     borderRadius: 8,
     alignItems: 'center',
+    justifyContent: 'center',
     marginTop: 12,
   },
   policyAgreeBtnText: {

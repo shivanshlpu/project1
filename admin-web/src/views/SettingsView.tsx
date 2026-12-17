@@ -1092,7 +1092,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div style={{ display: 'flex', gap: '8px', marginTop: '20px', borderTop: '1px solid #E2E8F0', paddingTop: '14px', overflowX: 'auto' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '20px', borderTop: '1px solid #E2E8F0', paddingTop: '14px' }}>
           {[
             { id: 'profile' as const, label: t.tabProfile, Icon: User },
             { id: 'security' as const, label: t.tabSecurity, Icon: Key },
@@ -1487,7 +1487,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <form onSubmit={handleBroadcastUpdate} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '14px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '13px', fontWeight: '700', color: '#0F172A', marginBottom: '6px' }}>
                   {lang === 'hi' ? 'संस्करण संख्या (Version) *' : 'Target Version *'}

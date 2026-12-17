@@ -526,7 +526,7 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
 
       {/* Doctors Table */}
       <div className="enterprise-panel">
-        <div className="enterprise-table-wrapper">
+        <div className="enterprise-table-wrapper desktop-table-view">
           <table className="enterprise-table">
             <thead>
               <tr>
@@ -637,6 +637,72 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Mobile Doctor Cards (<= 768px) */}
+        <div className="mobile-card-view">
+          {filteredDoctors.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '28px 16px', color: '#64748B', fontSize: '13px' }}>
+              No doctors plotted. Click "{t.addDoctor}" to add verified field clinics.
+            </div>
+          ) : (
+            <div className="mobile-record-list">
+              {filteredDoctors.map((doc) => (
+                <div key={`mob-doc-${doc.id}`} className="mobile-record-card">
+                  <div className="mobile-record-header">
+                    <div>
+                      <div className="mobile-record-title">{doc.name}</div>
+                      <div style={{ fontSize: '12px', color: '#64748B' }}>{doc.clinic} • {doc.area_name}</div>
+                    </div>
+                    <span className="status-pill info tabular-nums">{doc.visit_count} Calls</span>
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#475569' }}>
+                    {doc.qualification} • {doc.specialization}
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#64748B', marginBottom: '4px' }}>
+                      Assigned Representative
+                    </label>
+                    <select
+                      value={doc.assigned_mr_id || ''}
+                      onChange={(e) => {
+                        const mId = e.target.value;
+                        const match = mrMembers.find((m) => m.id === mId);
+                        handleAssignDoctorToMr(doc.id, mId, match ? match.name : 'Assigned MR');
+                      }}
+                      style={{
+                        width: '100%',
+                        minHeight: '44px',
+                        padding: '6px 10px',
+                        borderRadius: '6px',
+                        border: '1px solid #CBD5E1',
+                        background: '#F8FAFC',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        color: '#1A3C6E',
+                      }}
+                    >
+                      <option value="" disabled>Select Representative</option>
+                      {mrMembers.map((mr) => (
+                        <option key={mr.id} value={mr.id}>{mr.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="mobile-record-actions">
+                    <button type="button" className="btn-enterprise secondary sm" onClick={() => handleMarkDoctorLocation(doc)}>
+                      <MapPin size={12} color="#0F8B5A" /> Mark Pin
+                    </button>
+                    <button type="button" className="btn-enterprise secondary sm" onClick={() => handleOpenDoctorHistory(doc)}>
+                      <History size={12} /> {t.callHistory}
+                    </button>
+                    <button type="button" className="btn-enterprise primary sm" onClick={() => handleFocusDoctor(doc)}>
+                      <Crosshair size={12} /> {t.viewOnMap}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

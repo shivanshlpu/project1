@@ -6,7 +6,6 @@ import { DeviceApprovalsModal } from './components/DeviceApprovalsModal';
 import { Sparkles } from 'lucide-react';
 import { NewLocationToast, NewLocationItem } from './components/NewLocationToast';
 import { DutyCompletionToast, DutyCompletionItem } from './components/DutyCompletionToast';
-import { FloatingAiFab } from './components/FloatingAiFab';
 import { Language } from './utils/i18n';
 import { CenteredModalNotice } from './components/CenteredModalNotice';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -113,12 +112,21 @@ export const App: React.FC = () => {
   });
 
   
+  const [sessionExpired, setSessionExpired] = useState(false);
+
   const [managerTab, setManagerTabState] = useState<ManagerTab>(() => {
     return parseTabFromLocation() || 'overview';
   });
 
+  useEffect(() => {
+    const onExpired = () => setSessionExpired(true);
+    window.addEventListener('ahtri_session_expired', onExpired);
+    return () => window.removeEventListener('ahtri_session_expired', onExpired);
+  }, []);
+
   const setManagerTab = (nextTab: ManagerTab) => {
     setManagerTabState(nextTab);
+    setIsMobileSidebarOpen(false);
     try {
       localStorage.setItem('ahtri_active_manager_tab', nextTab);
       localStorage.setItem('ahtri_active_tab', nextTab);
@@ -523,6 +531,7 @@ export const App: React.FC = () => {
   };
 
   const handleLoginSuccess = (user: AuthUser) => {
+    setSessionExpired(false);
     setAuthUser(user);
     setManagerName(user.name);
     if (user.token) {
@@ -553,6 +562,7 @@ export const App: React.FC = () => {
     try {
       window.history.replaceState(null, '', window.location.pathname);
     } catch {}
+    setSessionExpired(false);
     setManagerTabState('overview');
     setAuthUser(null);
   };
@@ -569,9 +579,15 @@ export const App: React.FC = () => {
   };
 
   const handleAssignNewCall = () => {
-    
     setAssignedLocationTarget(null);
+    try {
+      sessionStorage.setItem('ahtri_pending_open_assign_task', '1');
+    } catch {}
     setManagerTab('tasks');
+    setIsMobileSidebarOpen(false);
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('ahtri_open_assign_task_modal'));
+    }, 60);
   };
 
   
@@ -606,54 +622,94 @@ export const App: React.FC = () => {
         isMobileSidebarOpen={isMobileSidebarOpen}
       />
 
-      {/* Prominent Emergency Alert Banner for Employee Device Login / OTP Requests */}
+      {/* Session Expired Re-login Notice */}
+      {sessionExpired && (
+        <div className="session-expired-banner" role="alert">
+          <span>Your admin session has expired or was signed out. Sign in again to resume live approvals and sync.</span>
+          <button
+            type="button"
+            className="btn-enterprise danger"
+            onClick={handleLogout}
+            style={{ minHeight: '44px' }}
+          >
+            Sign Out & Re-login
+          </button>
+        </div>
+      )}
+
+      {/* Flat Action Banner for Employee Device Login / OTP Requests */}
       {deviceApprovalsCount > 0 && (
         <div
+          className="otp-alert-banner"
+          role="alert"
           onClick={() => setIsDeviceApprovalsOpen(true)}
-          style={{
-            background: 'linear-gradient(90deg, #EA580C 0%, #C2410C 100%)',
-            color: '#FFFFFF',
-            padding: '10px 24px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            cursor: 'pointer',
-            boxShadow: '0 4px 14px rgba(234, 88, 12, 0.4)',
-            zIndex: 999,
-          }}
+          style={{ cursor: 'pointer', zIndex: 99 }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <span style={{ fontSize: '20px' }}>🔐</span>
-            <div>
-              <div style={{ fontWeight: '800', fontSize: '14px', letterSpacing: '0.2px' }}>
-                SECURITY ACTION REQUIRED: {deviceApprovalsCount} Employee Login OTP Request{deviceApprovalsCount > 1 ? 's' : ''} Pending!
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 240px', minWidth: 0 }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '3px 8px',
+                borderRadius: '4px',
+                background: '#DC2626',
+                color: '#FFFFFF',
+                fontSize: '11px',
+                fontWeight: 700,
+                letterSpacing: '0.03em',
+                flexShrink: 0,
+              }}
+            >
+              OTP REQUIRED
+            </span>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: '13px', color: '#7C2D12' }}>
+                {deviceApprovalsCount} Employee Login OTP Request{deviceApprovalsCount > 1 ? 's' : ''} Pending
               </div>
-              <div style={{ fontSize: '12px', opacity: 0.95 }}>
-                An employee has logged out and is requesting re-login authorization. Click to view the 6-Digit OTP code or 1-Click Approve.
+              <div style={{ fontSize: '12px', color: '#9A3412' }}>
+                View the 6-digit OTP code or approve re-login for the waiting employee.
               </div>
             </div>
           </div>
           <button
-            style={{
-              background: '#FFFFFF',
-              color: '#C2410C',
-              border: 'none',
-              borderRadius: '8px',
-              padding: '7px 16px',
-              fontWeight: '800',
-              fontSize: '13px',
-              cursor: 'pointer',
-              boxShadow: '0 2px 6px rgba(0,0,0,0.15)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
+            type="button"
+            className="btn-enterprise primary"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsDeviceApprovalsOpen(true);
             }}
+            style={{ background: '#C2410C', borderColor: '#C2410C', minHeight: '44px', flexShrink: 0 }}
           >
-            <span>Review OTP Now</span>
-            <span>→</span>
+            Review OTP
           </button>
         </div>
       )}
+
+      {/* Mobile Quick Navigation Strip */}
+      <nav className="mobile-quick-nav" aria-label="Quick sections">
+        {[
+          { id: 'overview', label: 'Overview' },
+          { id: 'tasks', label: 'Tasks' },
+          { id: 'members', label: 'Members' },
+          { id: 'approvals', label: 'Approvals' },
+          { id: 'attendance', label: 'Attendance' },
+          { id: 'monthly_tp', label: 'Tour Plan' },
+          { id: 'ai', label: 'AI Assistant' },
+        ].map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`mobile-quick-nav-btn${managerTab === item.id ? ' active' : ''}`}
+            onClick={() => {
+              if (item.id !== 'tasks') setAssignedLocationTarget(null);
+              setManagerTab(item.id as any);
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
 
       {/* Main Body Layout with Scrollable Sidebar and Canvas */}
       <div className="app-body-layout">
@@ -762,10 +818,6 @@ export const App: React.FC = () => {
         onDismiss={handleAcknowledgeCompletion}
         onDismissAll={handleAcknowledgeAllCompletions}
       />
-      {/* Floating AHTRI AI Operations Copilot Trigger (Circle Option Type, Non-Overlapping) */}
-      {managerTab !== 'ai' && (
-        <FloatingAiFab onOpenAi={() => setManagerTab('ai')} />
-      )}
     </div>
   );
 };

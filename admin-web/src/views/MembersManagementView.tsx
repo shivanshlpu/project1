@@ -159,6 +159,33 @@ export const MembersManagementView: React.FC<MembersManagementViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [pendingAuthMap, setPendingAuthMap] = useState<Record<string, any>>({});
 
+  useEffect(() => {
+    let active = true;
+    const syncPendingDeviceAuths = async () => {
+      try {
+        const data = await fetchDeviceAuthorizationsMerged();
+        if (active && data) {
+          const list = Array.isArray(data.pending) ? data.pending : [];
+          const map: Record<string, any> = {};
+          for (const req of list) {
+            if (req && req.user_id && req.status === 'PENDING') {
+              map[req.user_id] = req;
+            }
+          }
+          setPendingAuthMap(map);
+        }
+      } catch {}
+    };
+    syncPendingDeviceAuths();
+    const timer = setInterval(syncPendingDeviceAuths, 15000);
+    window.addEventListener('ahtri_device_approvals_updated', syncPendingDeviceAuths);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener('ahtri_device_approvals_updated', syncPendingDeviceAuths);
+    };
+  }, []);
+
   
   const [isResetPasswordModalOpen, setIsResetPasswordModalOpen] = useState(false);
   const [resettingMember, setResettingMember] = useState<MRMemberItem | null>(null);
@@ -1251,7 +1278,7 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontSize: '10px', color: '#64748B', fontWeight: 600, textTransform: 'uppercase' }}>
               Remaining Leaves
@@ -1359,11 +1386,10 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
       <div
         style={{
           display: 'flex',
+          flexWrap: 'wrap',
           borderBottom: '1px solid #E2E8F0',
           marginBottom: '16px',
           gap: '4px',
-          overflowX: 'auto',
-          scrollbarWidth: 'none',
         }}
       >
         <button
@@ -1551,7 +1577,7 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
 
           {/* Visits Table */}
           <div style={{ background: '#FFFFFF', borderRadius: '8px', border: '1px solid #E2E8F0', overflow: 'hidden' }}>
-            <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <div className="desktop-table-view" style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
                 <thead>
                   <tr style={{ background: '#F8FAFC', color: '#475569', borderBottom: '1px solid #E2E8F0' }}>
@@ -1565,7 +1591,14 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
                   </tr>
                 </thead>
                 <tbody>
-                  {memberTasks.map((t) => (
+                  {memberTasks.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} style={{ padding: '28px 16px', textAlign: 'center', color: '#64748B' }}>
+                        No visits or detailing calls recorded yet for {selectedMember?.name || 'this representative'}.
+                      </td>
+                    </tr>
+                  ) : (
+                    memberTasks.map((t) => (
                     <tr key={t.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
                       <td style={{ padding: '10px 14px' }}>
                         <div style={{ fontWeight: 700, color: '#0F172A' }}>{t.title}</div>
@@ -1650,7 +1683,7 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
                         })()}
                       </td>
                     </tr>
-                  ))}
+                  )))}
                 </tbody>
               </table>
             </div>
@@ -1911,7 +1944,7 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
             </div>
           </div>
 
-          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+          <div className="desktop-table-view" style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '12.5px' }}>
               <thead>
                 <tr style={{ background: '#F8FAFC', borderBottom: '1px solid #E2E8F0', color: '#475569' }}>
@@ -1952,7 +1985,7 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
                       {/* 1. MR Name */}
                       <td style={{ padding: '10px 14px', fontWeight: 700, color: '#0F172A' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <div style={{ width: '28px', height: '28px', borderRadius: '50%', background: '#1A3C6E', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: 700 }}>
+                          <div style={{ width: '28px', height: '28px', flexShrink: 0, borderRadius: '50%', background: '#1A3C6E', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: 700 }}>
                             {m.name.charAt(0)}
                           </div>
                           <div>
@@ -2284,6 +2317,69 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
                 })}
               </tbody>
             </table>
+          </div>
+
+          {/* Mobile Master Roster Card List (<= 768px) */}
+          <div className="mobile-card-view">
+            <div className="mobile-record-list">
+              {members.map((m) => {
+                const resolved = resolveMemberHq(m, activeHqs);
+                const hqCode = resolved.hqCode;
+                const hqName = resolved.hqName;
+                const territory = m.assigned_territory || m.territory || resolved.territory;
+                const isSuperAdminOrAdmin = m.role === 'SUPER_ADMIN' || m.role === 'ADMIN';
+                const isBound = Boolean(m.device_id || m.device_bound_at);
+                const pendingAuth = pendingAuthMap[m.id];
+
+                return (
+                  <div key={`mob-${m.id}`} className="mobile-record-card">
+                    <div className="mobile-record-header">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                        <div style={{ width: '32px', height: '32px', flexShrink: 0, borderRadius: '50%', background: '#1A3C6E', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: 700 }}>
+                          {m.name.charAt(0)}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="mobile-record-title">{m.name}</div>
+                          <div style={{ fontSize: '11.5px', color: '#64748B', wordBreak: 'break-all' }}>{m.email}</div>
+                        </div>
+                      </div>
+                      <span className="status-pill success tabular-nums">{getMemberPoints(m)} Pts</span>
+                    </div>
+
+                    <div className="mobile-record-meta">
+                      <div><strong>HQ:</strong> {hqName} ({hqCode})</div>
+                      <div><strong>Phone:</strong> {m.phone || '—'}</div>
+                      <div><strong>Territory:</strong> {territory}</div>
+                      <div>
+                        <strong>Device:</strong>{' '}
+                        {isBound ? (m.device_model || 'Locked') : pendingAuth ? `OTP ${pendingAuth.otp}` : 'Unpaired'}
+                      </div>
+                    </div>
+
+                    <div className="mobile-record-actions">
+                      <button type="button" className="btn-enterprise secondary sm" onClick={() => handleOpenResetPasswordModal(m)}>
+                        <Key size={12} /> Reset Pwd
+                      </button>
+                      <button type="button" className="btn-enterprise secondary sm" onClick={() => handleCopyCredentials(m)}>
+                        {copiedId === m.id ? <Check size={12} /> : <Copy size={12} />} {copiedId === m.id ? 'Copied' : 'Details'}
+                      </button>
+                      <button type="button" className="btn-enterprise secondary sm" onClick={() => handleOpenEditModal(m)}>
+                        <Pencil size={12} /> Edit
+                      </button>
+                      {isBound && !isSuperAdminOrAdmin && (
+                        <button
+                          type="button"
+                          className="btn-enterprise danger sm"
+                          onClick={() => handleResetDevice(m.id, m.name, m.device_model || m.device_id)}
+                        >
+                          <Smartphone size={12} /> Reset Lock
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

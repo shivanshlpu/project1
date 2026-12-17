@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { ApiConfig } from '../services/apiConfig';
 import { formatDateDDMMYYYY } from '../utils/dateFormatter';
+import { MobileScreenHeader } from '../components/MobileScreenHeader';
 
 interface ProposeBatchScreenProps {
   currentUserId?: string;
@@ -177,20 +178,14 @@ export const ProposeBatchScreen: React.FC<ProposeBatchScreenProps> = ({
 
   return (
     <View style={styles.container}>
-      {/* Top Header */}
-      <View style={styles.header}>
-        {onBack && (
-          <TouchableOpacity onPress={onBack} style={styles.backBtn} activeOpacity={0.7}>
-            <Text style={styles.backBtnText}>← Back</Text>
-          </TouchableOpacity>
-        )}
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Propose Route Batch</Text>
-          <Text style={styles.headerSubtitle}>
-            Submit new travel circuits to Admin for review &amp; HQ listing
-          </Text>
-        </View>
-      </View>
+      {/* Unified Sub-Screen Header */}
+      <MobileScreenHeader
+        title="Propose Route Batch"
+        subtitle="Submit new travel circuits to Admin for HQ listing"
+        onBack={onBack}
+        rightActionLabel="Refresh"
+        onRightAction={handleRefresh}
+      />
 
       <ScrollView
         style={styles.scrollArea}
@@ -286,10 +281,13 @@ export const ProposeBatchScreen: React.FC<ProposeBatchScreenProps> = ({
         <View style={styles.listSection}>
           <View style={styles.listSectionHeader}>
             <Text style={styles.listSectionTitle}>
-              📋 HQ Batches &amp; Proposal Status ({batches.length})
+              HQ Batches &amp; Status ({batches.length})
             </Text>
-            <TouchableOpacity onPress={handleRefresh}>
-              <Text style={{ fontSize: 12, color: '#1A3C6E', fontWeight: '700' }}>🔄 Refresh</Text>
+            <TouchableOpacity
+              onPress={handleRefresh}
+              style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 8, backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#CBD5E1' }}
+            >
+              <Text style={{ fontSize: 12.5, color: '#1A3C6E', fontWeight: '700' }}>Refresh</Text>
             </TouchableOpacity>
           </View>
 

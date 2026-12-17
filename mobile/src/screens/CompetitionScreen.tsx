@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { ApiConfig } from '../services/apiConfig';
 import { formatDateDDMMYYYY } from '../utils/dateFormatter';
+import { MobileScreenHeader } from '../components/MobileScreenHeader';
 
 interface CompetitionScreenProps {
   currentUserId?: string;
@@ -109,17 +110,11 @@ export const CompetitionScreen: React.FC<CompetitionScreenProps> = ({
   return (
     <ScrollView style={styles.container}>
       {/* Header */}
-      <View style={styles.header}>
-        {onBack && (
-          <TouchableOpacity onPress={onBack} style={{ marginBottom: 6, alignSelf: 'flex-start' }}>
-            <Text style={{ color: '#93C5FD', fontWeight: '700', fontSize: 13 }}>← Back to More Menu</Text>
-          </TouchableOpacity>
-        )}
-        <Text style={styles.headerTitle}>Sales Competitions & Rewards</Text>
-        <Text style={styles.headerSub}>
-          {currentUserName} • Live Incentive Challenges
-        </Text>
-      </View>
+      <MobileScreenHeader
+        title="Sales Competitions & Rewards"
+        subtitle={`${currentUserName} • Incentive Challenges`}
+        onBack={onBack}
+      />
 
       {/* Intro Banner */}
       <View style={styles.bannerBox}>

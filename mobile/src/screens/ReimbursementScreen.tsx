@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { ApiConfig } from '../services/apiConfig';
 import { formatDateDDMMYYYY } from '../utils/dateFormatter';
+import { MobileScreenHeader } from '../components/MobileScreenHeader';
 
 interface ReimbursementScreenProps {
   currentUserId?: string;
@@ -562,20 +563,14 @@ export const ReimbursementScreen: React.FC<ReimbursementScreenProps> = ({
 
   return (
     <View style={styles.container}>
-      {/* Top Header */}
-      <View style={styles.header}>
-        {onBack && (
-          <TouchableOpacity onPress={onBack} style={styles.backBtn} activeOpacity={0.7}>
-            <Text style={styles.backBtnText}>← Back</Text>
-          </TouchableOpacity>
-        )}
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Travel Reimbursements</Text>
-          <Text style={styles.headerSubtitle}>
-            Verified mileage payouts for 100% completed route batches
-          </Text>
-        </View>
-      </View>
+      {/* Unified Sub-Screen Header */}
+      <MobileScreenHeader
+        title="Travel Reimbursements"
+        subtitle="Verified payouts for completed route batches"
+        onBack={onBack}
+        rightActionLabel="Refresh"
+        onRightAction={handleRefresh}
+      />
 
       <ScrollView
         style={styles.scrollArea}
@@ -614,7 +609,7 @@ export const ReimbursementScreen: React.FC<ReimbursementScreenProps> = ({
             activeOpacity={0.8}
           >
             <Text style={[styles.filterTabText, activeFilterTab === 'VERIFIED' && styles.filterTabTextActive]}>
-              ✅ Verified &amp; Earned ({activeMetrics.verifiedCount})
+              Verified ({activeMetrics.verifiedCount})
             </Text>
           </TouchableOpacity>
 
@@ -624,7 +619,7 @@ export const ReimbursementScreen: React.FC<ReimbursementScreenProps> = ({
             activeOpacity={0.8}
           >
             <Text style={[styles.filterTabText, activeFilterTab === 'PENDING' && styles.filterTabTextActiveAmber]}>
-              🔒 Incomplete Tasks ({activeMetrics.pendingCount})
+              Incomplete ({activeMetrics.pendingCount})
             </Text>
           </TouchableOpacity>
 
@@ -1007,11 +1002,13 @@ const styles = StyleSheet.create({
   },
   filterTab: {
     flex: 1,
+    minHeight: 44,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    borderRadius: 6,
-    paddingVertical: 8,
+    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1046,13 +1043,15 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   monthPill: {
+    minHeight: 44,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginRight: 6,
+    borderRadius: 22,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginRight: 8,
+    justifyContent: 'center',
   },
   monthPillActive: {
     backgroundColor: '#1E40AF',

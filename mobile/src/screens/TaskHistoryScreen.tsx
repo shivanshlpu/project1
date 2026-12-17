@@ -351,14 +351,14 @@ function normalizeTaskOrders(raw: any) {
 
       {/* Filter Chips */}
       <View style={styles.filterRow}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
+        <View style={styles.filterScroll}>
           {([
-            { mode: 'all' as FilterMode, label: 'All Time', icon: '📊' },
-            { mode: 'today' as FilterMode, label: 'Today', icon: '📅' },
-            { mode: 'week' as FilterMode, label: 'This Week', icon: '📆' },
-            { mode: 'month' as FilterMode, label: 'This Month', icon: '🗓️' },
-            { mode: 'custom' as FilterMode, label: 'Custom Range', icon: '🔍' },
-          ]).map(({ mode, label, icon }) => (
+            { mode: 'all' as FilterMode, label: 'All Time' },
+            { mode: 'today' as FilterMode, label: 'Today' },
+            { mode: 'week' as FilterMode, label: 'This Week' },
+            { mode: 'month' as FilterMode, label: 'This Month' },
+            { mode: 'custom' as FilterMode, label: 'Custom Dates' },
+          ]).map(({ mode, label }) => (
             <TouchableOpacity
               key={mode}
               style={[
@@ -366,14 +366,14 @@ function normalizeTaskOrders(raw: any) {
                 filterMode === mode && styles.filterChipActive,
               ]}
               onPress={() => handleFilterPress(mode)}
-              activeOpacity={0.7}
+              activeOpacity={0.75}
             >
               <Text style={[styles.filterChipText, filterMode === mode && styles.filterChipTextActive]}>
-                {icon} {label}
+                {label}
               </Text>
             </TouchableOpacity>
           ))}
-        </ScrollView>
+        </View>
       </View>
 
       {/* Summary Stats Card */}
@@ -798,30 +798,34 @@ const styles = StyleSheet.create({
   
   filterRow: {
     backgroundColor: '#FFFFFF',
-    paddingVertical: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
   },
   filterScroll: {
-    paddingHorizontal: 12,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   filterChip: {
+    minHeight: 44,
     paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
+    paddingVertical: 10,
+    borderRadius: 8,
     backgroundColor: '#F1F5F9',
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    justifyContent: 'center',
   },
   filterChipActive: {
     backgroundColor: '#0F8B5A',
     borderColor: '#0F8B5A',
   },
   filterChipText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
-    color: '#475569',
+    color: '#334155',
   },
   filterChipTextActive: {
     color: '#FFFFFF',

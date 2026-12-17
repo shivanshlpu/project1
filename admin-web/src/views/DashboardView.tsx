@@ -522,7 +522,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ lang = 'en' }) => 
       </div>
 
       {/* KPI Tiles Strip */}
-      <div className="metric-tiles-strip">
+      <div className="overview-kpi-grid">
         <KPICard
           title={`${t.fieldAttendance} (${timeframe === 'DAILY' ? 'Marked Today' : timeframe === 'WEEKLY' ? 'Weekly' : 'Monthly'})`}
           value={kpiData.attendanceVal}
@@ -560,8 +560,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ lang = 'en' }) => 
           value={kpiData.approvalsVal}
           subText={kpiData.approvalsSub}
           Icon={Clock}
-          trendText={timeframe === 'DAILY' ? 'Action Required' : 'Current'}
-          trendType="neutral"
+          trendText={parseInt(String(kpiData.approvalsVal), 10) === 0 ? 'All Clear' : 'Action Required'}
+          trendType={parseInt(String(kpiData.approvalsVal), 10) === 0 ? 'positive' : 'neutral'}
         />
       </div>
 
@@ -664,17 +664,40 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ lang = 'en' }) => 
           </div>
         )}
 
-        <div className="enterprise-table-wrapper">
+        {(searchQuery.trim() !== '' || selectedArea !== 'ALL') && (
+          <div className="active-filters-bar">
+            <span style={{ fontWeight: 600 }}>Active filters:</span>
+            {searchQuery.trim() !== '' && (
+              <span className="active-filter-chip">Search: "{searchQuery}"</span>
+            )}
+            {selectedArea !== 'ALL' && (
+              <span className="active-filter-chip">Territory: {selectedArea}</span>
+            )}
+            <button
+              type="button"
+              className="btn-enterprise secondary sm"
+              onClick={() => {
+                setSearchQuery('');
+                setSelectedArea('ALL');
+              }}
+              style={{ marginLeft: 'auto' }}
+            >
+              Reset Filters
+            </button>
+          </div>
+        )}
+
+        <div className="enterprise-table-wrapper desktop-table-view">
           <table className="enterprise-table">
             <thead>
               <tr>
-                <th>Medical Representative</th>
-                <th>Assigned Territory</th>
-                <th>{timeframe === 'DAILY' ? 'Punctuality (GPS)' : 'Attendance Record'}</th>
-                <th>Calls Done / Target</th>
-                <th>Latest Verified Call</th>
-                <th>Perimeter Distance</th>
-                <th>DCR State</th>
+                <th>Medical Rep</th>
+                <th>Territory</th>
+                <th>{timeframe === 'DAILY' ? 'Check-In' : 'Attendance'}</th>
+                <th>Calls</th>
+                <th>Latest Call</th>
+                <th>Distance</th>
+                <th>DCR</th>
                 <th>Compliance</th>
               </tr>
             </thead>
@@ -753,6 +776,55 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ lang = 'en' }) => 
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Mobile Team Activity Card List (<= 768px) */}
+        <div className="mobile-card-view">
+          {paginatedActivities.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '28px 16px', color: '#64748B', fontSize: '13px' }}>
+              {searchQuery.trim() || selectedArea !== 'ALL'
+                ? 'No representatives match the selected filters.'
+                : 'No field representatives registered yet. Create members in Team Management to begin.'}
+            </div>
+          ) : (
+            <div className="mobile-record-list">
+              {paginatedActivities.map((mr) => (
+                <div key={mr.id} className="mobile-record-card">
+                  <div className="mobile-record-header">
+                    <div>
+                      <div className="mobile-record-title">{mr.name}</div>
+                      <div style={{ fontSize: '12px', color: '#64748B' }}>{mr.territory}</div>
+                    </div>
+                    <span
+                      className={`status-pill ${
+                        mr.dcrStatus === 'SUBMITTED' || mr.dcrStatus === 'APPROVED' ? 'success' : 'warning'
+                      }`}
+                    >
+                      {mr.dcrStatus}
+                    </span>
+                  </div>
+                  <div className="mobile-record-meta">
+                    <div>
+                      <strong>{timeframe === 'DAILY' ? 'Check-In:' : 'Attendance:'}</strong>{' '}
+                      {mr.checkInTime}
+                    </div>
+                    <div className="tabular-nums">
+                      <strong>Calls:</strong> {mr.visitsCompleted} / {mr.visitsTarget}
+                    </div>
+                    <div>
+                      <strong>Latest Call:</strong> {mr.lastVerification}
+                    </div>
+                    <div className="tabular-nums">
+                      <strong>Compliance:</strong> {mr.complianceScore}
+                      {mr.distanceMeters !== null && mr.distanceMeters !== undefined
+                        ? ` (${mr.distanceMeters}m)`
+                        : ''}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Scalability Pagination Bar (for 10,000+ employees) */}

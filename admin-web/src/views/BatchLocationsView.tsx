@@ -766,7 +766,7 @@ export const BatchLocationsView: React.FC = () => {
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
           <button
             onClick={() => fetchData()}
             disabled={isLoading}
@@ -915,7 +915,7 @@ export const BatchLocationsView: React.FC = () => {
           marginBottom: '20px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: '280px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 200px', minWidth: 0 }}>
           <Search size={18} color="#94A3B8" />
           <input
             type="text"
@@ -934,7 +934,7 @@ export const BatchLocationsView: React.FC = () => {
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           {/* Quick Status Filter Tabs */}
-          <div style={{ display: 'flex', background: '#F1F5F9', padding: '3px', borderRadius: '8px', marginRight: '6px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', background: '#F1F5F9', padding: '3px', borderRadius: '8px' }}>
             <button
               type="button"
               onClick={() => setStatusFilter('ALL')}
@@ -1129,7 +1129,7 @@ export const BatchLocationsView: React.FC = () => {
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', maxWidth: '100%' }}>
                     <div
                       style={{
                         padding: '4px 12px',

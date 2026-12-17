@@ -13,6 +13,7 @@ import {
 import { ApiConfig } from '../services/apiConfig';
 import { formatDateDDMMYYYY } from '../utils/dateFormatter';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { MobileScreenHeader } from '../components/MobileScreenHeader';
 
 interface MonthlyTpScreenProps {
   currentUserId?: string;
@@ -1599,18 +1600,12 @@ export const MonthlyTpScreen: React.FC<MonthlyTpScreenProps> = ({
         showsVerticalScrollIndicator={true}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Top Header */}
-      <View style={styles.header}>
-        {onBack && (
-          <TouchableOpacity onPress={onBack} style={{ marginBottom: 6, alignSelf: 'flex-start' }}>
-            <Text style={{ color: '#93C5FD', fontWeight: '700', fontSize: 13 }}>← Back to More Menu</Text>
-          </TouchableOpacity>
-        )}
-        <Text style={styles.headerTitle}>Monthly Tour Plan (TP)</Text>
-        <Text style={styles.headerSub}>
-          {currentUserName} • Field Schedule Planning & Punching
-        </Text>
-      </View>
+        {/* Unified Sub-Screen Header */}
+      <MobileScreenHeader
+        title="Monthly Tour Plan (TP)"
+        subtitle={`${currentUserName} • Schedule Planning`}
+        onBack={onBack}
+      />
 
       {/* Notice Banner */}
       {statusNotice && (
@@ -1676,17 +1671,17 @@ export const MonthlyTpScreen: React.FC<MonthlyTpScreenProps> = ({
                   flexDirection: 'row',
                   justifyContent: 'space-between',
                   alignItems: 'center',
+                  gap: 8,
                 },
               ]}
             >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={{ fontSize: 13 }}>🔒</Text>
-                <Text style={[styles.dropdownText, { color: '#0F172A', fontWeight: '800' }]} numberOfLines={1}>
+              <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={[styles.dropdownText, { color: '#0F172A', fontWeight: '800', flexShrink: 1 }]} numberOfLines={1}>
                   {hqs.find((h) => h.id === selectedHqId)?.name || activeHqName}
                   {hqs.find((h) => h.id === selectedHqId)?.state ? ` (${hqs.find((h) => h.id === selectedHqId)?.state})` : ''}
                 </Text>
               </View>
-              <View style={{ backgroundColor: '#E2E8F0', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 4 }}>
+              <View style={{ backgroundColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4, flexShrink: 0 }}>
                 <Text style={{ fontSize: 10, fontWeight: '800', color: '#475569' }}>ASSIGNED HQ</Text>
               </View>
             </View>
@@ -2626,17 +2621,17 @@ export const MonthlyTpScreen: React.FC<MonthlyTpScreenProps> = ({
                       flexDirection: 'row',
                       justifyContent: 'space-between',
                       alignItems: 'center',
+                      gap: 8,
                     },
                   ]}
                 >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text style={{ fontSize: 13 }}>🔒</Text>
-                    <Text style={[styles.dropdownText, { color: '#0F172A', fontWeight: '800' }]} numberOfLines={1}>
+                  <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text style={[styles.dropdownText, { color: '#0F172A', fontWeight: '800', flexShrink: 1 }]} numberOfLines={1}>
                       {hqs.find((h) => h.id === editHqId)?.name || activeHqName}
                       {hqs.find((h) => h.id === editHqId)?.state ? ` (${hqs.find((h) => h.id === editHqId)?.state})` : ''}
                     </Text>
                   </View>
-                  <View style={{ backgroundColor: '#E2E8F0', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 4 }}>
+                  <View style={{ backgroundColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4, flexShrink: 0 }}>
                     <Text style={{ fontSize: 10, fontWeight: '800', color: '#475569' }}>ASSIGNED HQ</Text>
                   </View>
                 </View>

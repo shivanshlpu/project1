@@ -540,13 +540,9 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
                 {/* Details */}
                 <View style={styles.cardBody}>
                   <View style={styles.infoRow}>
-                    <Text style={styles.infoLabel}>Facility / Place:</Text>
-                    <Text style={styles.infoValue}>{doc.clinic}</Text>
-                  </View>
-                  <View style={styles.infoRow}>
-                    <Text style={styles.infoLabel}>Address / Landmark:</Text>
-                    <Text style={styles.infoValue}>
-                      {doc.address || doc.area_name || 'Shahdol'}
+                    <Text style={styles.infoLabel}>Clinic / Area:</Text>
+                    <Text style={styles.infoValue} numberOfLines={2}>
+                      {doc.clinic}{doc.address || doc.area_name ? ` • ${doc.address || doc.area_name}` : ''}
                     </Text>
                   </View>
                   <View style={styles.infoRow}>
@@ -554,39 +550,16 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
                     <Text style={styles.infoValue}>{doc.phone}</Text>
                   </View>
                   <View style={styles.infoRow}>
-                    <Text style={styles.infoLabel}>Marked by:</Text>
+                    <Text style={styles.infoLabel}>Assigned / Route:</Text>
                     <Text
                       style={[
                         styles.infoValue,
-                        { color: '#0F8B5A', fontWeight: '600' },
+                        doc.batch_name ? { color: '#0F8B5A', fontWeight: '700' } : {},
                       ]}
-                    >
-                      {doc.created_by === currentUser.id || (currentUser.name && doc.created_by_name?.toLowerCase().includes(currentUser.name.toLowerCase()))
-                        ? `${currentUser.name} (You)`
-                        : doc.created_by_name || (doc.created_by_role === 'ADMIN' ? 'System Admin (Owner)' : 'Field MR')}
-                    </Text>
-                  </View>
-                  <View style={styles.infoRow}>
-                    <Text style={styles.infoLabel}>Representative:</Text>
-                    <Text
-                      style={[
-                        styles.infoValue,
-                        isAssignedToMe ? { color: '#0052cc', fontWeight: '700' } : {},
-                      ]}
+                      numberOfLines={1}
                     >
                       {doc.assigned_mr_name || (isAssignedToMe ? currentUser.name : 'Unassigned')}
-                      {isAssignedToMe ? ' (You)' : ''}
-                    </Text>
-                  </View>
-                  <View style={styles.infoRow}>
-                    <Text style={styles.infoLabel}>Route Batch:</Text>
-                    <Text
-                      style={[
-                        styles.infoValue,
-                        doc.batch_name ? { color: '#0D9488', fontWeight: '700' } : { color: '#94A3B8' },
-                      ]}
-                    >
-                      {doc.batch_name ? `🛣️ [${doc.batch_code || 'Batch'}] ${doc.batch_name}` : 'Unassigned Route'}
+                      {doc.batch_name ? ` • ${doc.batch_code || 'Batch'}` : ''}
                     </Text>
                   </View>
                 </View>
@@ -678,14 +651,16 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   addBtn: {
-    backgroundColor: '#0052cc',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
+    backgroundColor: '#1A3C6E',
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 8,
+    justifyContent: 'center',
   },
   addBtnText: {
     color: '#FFFFFF',
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '700',
   },
   statsStrip: {
@@ -724,22 +699,25 @@ const styles = StyleSheet.create({
   },
   filterPills: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   filterPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 8,
     backgroundColor: '#F1F5F9',
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    justifyContent: 'center',
   },
   filterPillActive: {
-    backgroundColor: '#0052cc',
-    borderColor: '#0052cc',
+    backgroundColor: '#1A3C6E',
+    borderColor: '#1A3C6E',
   },
   filterPillText: {
-    fontSize: 11,
+    fontSize: 12,
     color: '#475569',
     fontWeight: '600',
   },
@@ -751,10 +729,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    borderRadius: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    fontSize: 12,
+    borderRadius: 8,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13,
     color: '#0F172A',
   },
   listScroll: {
@@ -883,9 +862,11 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   mapActionBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 6,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 8,
+    justifyContent: 'center',
   },
   mapActionBtnNew: {
     backgroundColor: '#0F8B5A',

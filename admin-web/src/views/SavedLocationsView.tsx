@@ -866,7 +866,7 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
             </div>
 
             {/* Filter Pills */}
-            <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '2px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', paddingBottom: '2px' }}>
               {[
                 { id: 'ALL', label: 'All' },
                 { id: 'CLINIC', label: 'Clinics' },

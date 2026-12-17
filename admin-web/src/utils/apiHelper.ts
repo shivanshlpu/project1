@@ -127,6 +127,9 @@ export async function resilientFetch(
           },
         });
       }
+      if (res.status === 401 && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('ahtri_session_expired'));
+      }
     }
 
     if (res.ok || res.status < 500) {
@@ -159,6 +162,9 @@ export async function resilientFetch(
               Authorization: `Bearer ${newToken}`,
             },
           });
+        }
+        if (fallbackRes.status === 401 && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('ahtri_session_expired'));
         }
       }
 

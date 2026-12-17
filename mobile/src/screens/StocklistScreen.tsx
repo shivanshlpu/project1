@@ -10,6 +10,7 @@ import {
   Alert,
 } from 'react-native';
 import { ApiConfig } from '../services/apiConfig';
+import { MobileScreenHeader } from '../components/MobileScreenHeader';
 
 interface StocklistScreenProps {
   currentUserId?: string;
@@ -748,52 +749,43 @@ export const StocklistScreen: React.FC<StocklistScreenProps> = ({
 
   return (
     <ScrollView style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        {onBack && (
-          <TouchableOpacity onPress={onBack} style={{ marginBottom: 6, alignSelf: 'flex-start' }}>
-            <Text style={{ color: '#93C5FD', fontWeight: '700', fontSize: 13 }}>← Back to More Menu</Text>
-          </TouchableOpacity>
-        )}
-        <Text style={styles.headerTitle}>Point-of-Care Medicines & Stock</Text>
-        <Text style={styles.headerSub}>
-          {currentUserName} • Enterprise Catalog & Inventory
-        </Text>
+      <MobileScreenHeader
+        title="Point-of-Care Medicines & Stock"
+        subtitle={`${currentUserName} • Catalog & HQ Inventory`}
+        onBack={onBack}
+      />
 
-        {/* View Mode Switcher */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ flexDirection: 'row', gap: 8, paddingVertical: 2, paddingRight: 16 }}
-          style={{ marginTop: 12 }}
+      {/* View Mode Switcher (Wraps cleanly without horizontal clipping) */}
+      <View style={styles.modeTabBar}>
+        <TouchableOpacity
+          style={[styles.modeTab, viewMode === 'stockist' && styles.modeTabActive]}
+          onPress={() => setViewMode('stockist')}
+          activeOpacity={0.75}
         >
-          <TouchableOpacity
-            style={[styles.modeTab, viewMode === 'stockist' && styles.modeTabActive]}
-            onPress={() => setViewMode('stockist')}
-          >
-            <Text style={[styles.modeTabText, viewMode === 'stockist' && styles.modeTabTextActive]}>
-              📦 By Stockage Depot
-            </Text>
-          </TouchableOpacity>
+          <Text style={[styles.modeTabText, viewMode === 'stockist' && styles.modeTabTextActive]}>
+            By Depot
+          </Text>
+        </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.modeTab, viewMode === 'catalog' && styles.modeTabActive]}
-            onPress={() => setViewMode('catalog')}
-          >
-            <Text style={[styles.modeTabText, viewMode === 'catalog' && styles.modeTabTextActive]}>
-              💊 All Medicines ({companyCatalog.length})
-            </Text>
-          </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.modeTab, viewMode === 'catalog' && styles.modeTabActive]}
+          onPress={() => setViewMode('catalog')}
+          activeOpacity={0.75}
+        >
+          <Text style={[styles.modeTabText, viewMode === 'catalog' && styles.modeTabTextActive]}>
+            All Medicines ({companyCatalog.length})
+          </Text>
+        </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.modeTab, viewMode === 'stockage' && styles.modeTabActive]}
-            onPress={() => setViewMode('stockage')}
-          >
-            <Text style={[styles.modeTabText, viewMode === 'stockage' && styles.modeTabTextActive]}>
-              📋 Monthly Stockage
-            </Text>
-          </TouchableOpacity>
-        </ScrollView>
+        <TouchableOpacity
+          style={[styles.modeTab, viewMode === 'stockage' && styles.modeTabActive]}
+          onPress={() => setViewMode('stockage')}
+          activeOpacity={0.75}
+        >
+          <Text style={[styles.modeTabText, viewMode === 'stockage' && styles.modeTabTextActive]}>
+            Monthly Stockage
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {viewMode === 'stockage' ? (
@@ -1163,7 +1155,7 @@ export const StocklistScreen: React.FC<StocklistScreenProps> = ({
                     {hqs.find((h) => h.id === selectedHqId)?.name || 'HQ'}
                   </Text>
                 </View>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                   {hqs.map((hq) => {
                     const isSelected = selectedHqId === hq.id;
                     return (
@@ -1179,7 +1171,7 @@ export const StocklistScreen: React.FC<StocklistScreenProps> = ({
                       </TouchableOpacity>
                     );
                   })}
-                </ScrollView>
+                </View>
               </View>
 
               {/* Depot Selection */}
@@ -1193,7 +1185,7 @@ export const StocklistScreen: React.FC<StocklistScreenProps> = ({
                       </Text>
                     )}
                   </View>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                     {filteredStockers.length > 1 && (
                       <TouchableOpacity
                         style={[styles.chip, selectedStockerId === 'ALL_DEPOTS' && styles.chipActiveSecondary]}
@@ -1218,7 +1210,7 @@ export const StocklistScreen: React.FC<StocklistScreenProps> = ({
                         </TouchableOpacity>
                       );
                     })}
-                  </ScrollView>
+                  </View>
                 </View>
               )}
             </View>
@@ -1347,49 +1339,18 @@ export const StocklistScreen: React.FC<StocklistScreenProps> = ({
                       </View>
                     </View>
 
-                    {/* Bottom Row: Multi-HQ Stock Breakdown (Compact Wrap Chips - NEVER stretching vertically) */}
+                    {/* Compact Multi-HQ Availability Summary (avoids repeating interactive chip rows on every card) */}
                     {hasOtherHqs && (
                       <View style={styles.crossHqContainer}>
                         <Text style={styles.crossHqLabel}>
-                          🏥 Stock in Other HQs:
+                          Other HQs:{' '}
+                          <Text style={{ fontWeight: '600', color: '#475569' }}>
+                            {overview.hq_breakdown
+                              .filter((hb: any) => hb.hq_id !== selectedHqId)
+                              .map((hb: any) => `${hb.hq_name}: ${hb.stock > 0 ? `${hb.stock} units` : 'Out'}`)
+                              .join(' • ')}
+                          </Text>
                         </Text>
-                        <View style={styles.crossHqChipsWrap}>
-                          {overview.hq_breakdown.map((hb: any) => {
-                            const isCurrentHq = hb.hq_id === selectedHqId;
-                            return (
-                              <TouchableOpacity
-                                key={hb.hq_id}
-                                onPress={() => setSelectedHqId(hb.hq_id)}
-                                activeOpacity={0.7}
-                                style={[
-                                  styles.crossHqChip,
-                                  isCurrentHq
-                                    ? styles.crossHqChipCurrent
-                                    : hb.stock <= 0
-                                    ? styles.crossHqChipOut
-                                    : hb.is_low_stock
-                                    ? styles.crossHqChipLow
-                                    : styles.crossHqChipAvail,
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.crossHqChipText,
-                                    isCurrentHq
-                                      ? { color: '#FFFFFF' }
-                                      : hb.stock <= 0
-                                      ? { color: '#991B1B' }
-                                      : hb.is_low_stock
-                                      ? { color: '#92400E' }
-                                      : { color: '#1D4ED8' },
-                                  ]}
-                                >
-                                  {hb.hq_name}: {hb.stock} {hb.stock <= 0 ? '(Out)' : 'units'} {isCurrentHq ? '✓' : '→'}
-                                </Text>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
                       </View>
                     )}
                   </View>
@@ -1408,25 +1369,39 @@ const styles = StyleSheet.create({
   header: { backgroundColor: '#1A3C6E', paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14 },
   headerTitle: { fontSize: 17, fontWeight: '800', color: '#FFFFFF' },
   headerSub: { fontSize: 11, color: '#CBD5E1', marginTop: 2 },
-  modeTab: {
+  modeTabBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
     paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  modeTab: {
+    flexGrow: 1,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.25)',
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modeTabActive: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#1A3C6E',
+    borderColor: '#1A3C6E',
   },
   modeTabText: {
-    color: '#E2E8F0',
-    fontSize: 11.5,
+    color: '#334155',
+    fontSize: 12,
     fontWeight: '700',
   },
   modeTabTextActive: {
-    color: '#1A3C6E',
+    color: '#FFFFFF',
     fontWeight: '800',
   },
   filterPanel: {
@@ -1447,13 +1422,15 @@ const styles = StyleSheet.create({
   chipRow: { flexDirection: 'row', marginTop: 2, marginBottom: 2 },
   chip: {
     backgroundColor: '#F8FAFC',
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 6,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 8,
     marginRight: 8,
     borderWidth: 1,
     borderColor: '#CBD5E1',
     alignSelf: 'flex-start',
+    justifyContent: 'center',
   },
   chipActive: { backgroundColor: '#1A3C6E', borderColor: '#1A3C6E' },
   chipActiveSecondary: { backgroundColor: '#0F8B5A', borderColor: '#0F8B5A' },
@@ -1488,9 +1465,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#CBD5E1',
     borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 12,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13,
     backgroundColor: '#F8FAFC',
     color: '#0F172A',
     marginBottom: 10,

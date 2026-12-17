@@ -3,7 +3,7 @@ import { View, Text, StyleSheet } from 'react-native';
 
 export interface DistanceIndicatorProps {
   distanceMeters: number;
-  maxGeofenceRadiusM?: number; 
+  maxGeofenceRadiusM?: number;
   gpsAccuracyMeters: number;
 }
 
@@ -14,6 +14,13 @@ export const DistanceIndicator: React.FC<DistanceIndicatorProps> = ({
 }) => {
   const isVerified = distanceMeters <= maxGeofenceRadiusM;
   const isGpsPoor = gpsAccuracyMeters > 50;
+  const hasDistance = Number.isFinite(distanceMeters) && distanceMeters >= 0;
+
+  const formattedDist = !hasDistance
+    ? 'Detecting distance...'
+    : distanceMeters < 1000
+    ? `${Math.round(distanceMeters)}m away`
+    : `${(distanceMeters / 1000).toFixed(1)}km away`;
 
   return (
     <View
@@ -30,7 +37,7 @@ export const DistanceIndicator: React.FC<DistanceIndicatorProps> = ({
           ]}
         >
           <Text style={styles.pillText}>
-            {isVerified ? '✓ ON-SITE VERIFIED' : '○ OUTSIDE GEOFENCE'}
+            {isVerified ? 'On-Site Ready' : 'Geofence Locked'}
           </Text>
         </View>
 
@@ -40,15 +47,13 @@ export const DistanceIndicator: React.FC<DistanceIndicatorProps> = ({
             isVerified ? styles.textVerified : styles.textUnverified,
           ]}
         >
-          {distanceMeters < 1000
-            ? `${Math.round(distanceMeters)}m away`
-            : `${(distanceMeters / 1000).toFixed(1)}km away`}
+          {formattedDist}
         </Text>
       </View>
 
       <View style={styles.metaRow}>
         <Text style={styles.radiusRule}>
-          Required Perimeter: ≤ {maxGeofenceRadiusM}m
+          Required radius: ≤ {maxGeofenceRadiusM}m
         </Text>
         <Text
           style={[
@@ -56,13 +61,13 @@ export const DistanceIndicator: React.FC<DistanceIndicatorProps> = ({
             isGpsPoor ? styles.gpsWarning : styles.gpsNormal,
           ]}
         >
-          GPS Fix: ±{Math.round(gpsAccuracyMeters)}m {isGpsPoor ? '(Poor Fix >50m)' : ''}
+          GPS ±{Math.round(gpsAccuracyMeters)}m{isGpsPoor ? ' (Weak signal)' : ''}
         </Text>
       </View>
 
       {!isVerified && (
         <Text style={styles.guidanceText}>
-          Please move within {maxGeofenceRadiusM} meters of the doctor's clinic to unlock visit check-in.
+          Move within {maxGeofenceRadiusM}m of this clinic to unlock Start Visit.
         </Text>
       )}
     </View>
@@ -71,74 +76,80 @@ export const DistanceIndicator: React.FC<DistanceIndicatorProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    padding: 16,
-    borderRadius: 12,
-    marginVertical: 10,
-    borderWidth: 1.5,
+    padding: 12,
+    borderRadius: 8,
+    marginTop: 10,
+    marginBottom: 4,
+    borderWidth: 1,
   },
   containerVerified: {
-    backgroundColor: '#E8F5E9',
-    borderColor: '#0F8B5A',
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
   },
   containerUnverified: {
-    backgroundColor: '#FFF3E0',
-    borderColor: '#F57C00',
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
   },
   contentRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 6,
   },
   statusPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 16,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 6,
   },
   pillVerified: {
     backgroundColor: '#0F8B5A',
   },
   pillUnverified: {
-    backgroundColor: '#F57C00',
+    backgroundColor: '#B45309',
   },
   pillText: {
     color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 11,
-    letterSpacing: 0.5,
   },
   distanceText: {
-    fontSize: 18,
+    fontSize: 14,
     fontWeight: '800',
   },
   textVerified: {
     color: '#0F8B5A',
   },
   textUnverified: {
-    color: '#C25E00',
+    color: '#92400E',
   },
   metaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   radiusRule: {
-    fontSize: 12,
-    color: '#555555',
+    fontSize: 11.5,
+    color: '#475569',
+    fontWeight: '600',
   },
   gpsText: {
-    fontSize: 12,
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   gpsNormal: {
     color: '#0F8B5A',
   },
   gpsWarning: {
-    color: '#D32F2F',
+    color: '#B91C1C',
     fontWeight: '700',
   },
   guidanceText: {
-    marginTop: 8,
-    fontSize: 12,
-    color: '#666666',
-    fontStyle: 'italic',
+    marginTop: 6,
+    fontSize: 11.5,
+    color: '#78350F',
+    lineHeight: 16,
   },
 });

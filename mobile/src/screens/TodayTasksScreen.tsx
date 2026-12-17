@@ -1162,6 +1162,7 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
         <TouchableOpacity
           style={[styles.segmentBtn, taskTab === 'AGENDA' ? styles.segmentBtnActive : styles.segmentBtnInactive]}
           onPress={() => setTaskTab('AGENDA')}
+          activeOpacity={0.75}
         >
           <Text style={[styles.segmentBtnText, taskTab === 'AGENDA' ? styles.segmentBtnTextActive : {}]}>
             Today's Agenda ({agendaTasks.length})
@@ -1171,9 +1172,10 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
         <TouchableOpacity
           style={[styles.segmentBtn, taskTab === 'HISTORY' ? styles.segmentBtnActive : styles.segmentBtnInactive]}
           onPress={() => setTaskTab('HISTORY')}
+          activeOpacity={0.75}
         >
           <Text style={[styles.segmentBtnText, taskTab === 'HISTORY' ? styles.segmentBtnTextActive : {}]}>
-            Completed & History ({historyTasks.length})
+            Completed ({historyTasks.length})
           </Text>
         </TouchableOpacity>
       </View>
@@ -1181,46 +1183,43 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
       {/* === TAB 1: TODAY'S AGENDA (ACTIVE CALLS ONLY) === */}
       {taskTab === 'AGENDA' && (
         <>
-          {/* GPS Status Banner */}
+          {/* Compact 1-Row GPS Status Strip */}
           <View style={styles.simBox}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={styles.simHeader}>Automatic GPS &amp; Geofence Sensor</Text>
-              {deviceCoords ? (
-                (() => {
-                  const grade = LocationService.getAccuracyGrade(deviceCoords.accuracy);
-                  return (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: `${grade.color}18`, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12 }}>
-                      <Text style={{ fontSize: 10.5, color: grade.color, fontWeight: '800' }}>
-                        ● {grade.badgeText}
-                      </Text>
-                    </View>
-                  );
-                })()
-              ) : (
-                <Text style={{ fontSize: 10.5, color: '#D97706', fontWeight: '700' }}>
-                  ○ Acquiring GPS...
-                </Text>
-              )}
+            <View style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <Text style={styles.simHeader}>Phone GPS</Text>
+                {deviceCoords ? (
+                  (() => {
+                    const grade = LocationService.getAccuracyGrade(deviceCoords.accuracy);
+                    return (
+                      <View style={{ backgroundColor: `${grade.color}18`, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 }}>
+                        <Text style={{ fontSize: 11, color: grade.color, fontWeight: '700' }}>
+                          {grade.badgeText}
+                        </Text>
+                      </View>
+                    );
+                  })()
+                ) : (
+                  <Text style={{ fontSize: 11, color: '#B45309', fontWeight: '700' }}>
+                    Searching for GPS signal...
+                  </Text>
+                )}
+              </View>
+              <Text style={{ fontSize: 11, color: '#64748B', marginTop: 2 }} numberOfLines={1}>
+                {deviceCoords
+                  ? `${deviceCoords.latitude.toFixed(4)}, ${deviceCoords.longitude.toFixed(4)}`
+                  : 'Turn on Location to unlock clinic check-in'}
+              </Text>
             </View>
 
-            {deviceCoords ? (
-              <Text style={{ fontSize: 11, color: '#475569', marginTop: 4 }}>
-                Coordinates: {deviceCoords.latitude.toFixed(5)}, {deviceCoords.longitude.toFixed(5)}
-              </Text>
-            ) : (
-              <Text style={{ fontSize: 11, color: '#64748B', marginTop: 4, fontStyle: 'italic' }}>
-                Acquiring high-accuracy satellite lock from phone sensor...
-              </Text>
-            )}
-
-            {/* Live GPS Sensor Trigger */}
             <TouchableOpacity
               style={[styles.liveGpsBtn, isReadingGps ? { opacity: 0.7 } : {}]}
               onPress={() => handleReadLiveGPS(false)}
               disabled={isReadingGps}
+              activeOpacity={0.75}
             >
               <Text style={styles.liveGpsBtnText}>
-                {isReadingGps ? 'Syncing Satellite Fix...' : '↻ Refresh GPS Location'}
+                {isReadingGps ? 'Updating...' : 'Refresh GPS'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -1228,20 +1227,21 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
           {/* Active Agenda Task List */}
           {agendaTasks.length === 0 ? (
             <View style={[styles.emptyCard, { alignItems: 'center', paddingVertical: 28 }]}>
-              <Text style={{ fontSize: 28, marginBottom: 8 }}>🎉</Text>
-              <Text style={[styles.emptyText, { fontWeight: '800', color: '#0F172A', fontSize: 15, marginBottom: 4 }]}>
-                All Scheduled Calls Completed!
+              <Text style={[styles.emptyText, { fontWeight: '800', color: '#0F172A', fontSize: 15, marginBottom: 6 }]}>
+                No Pending Calls Today
               </Text>
-              <Text style={{ fontSize: 12, color: '#64748B', textAlign: 'center', marginBottom: 14, paddingHorizontal: 20 }}>
-                You have concluded all scheduled visits for today. Switch to the 'Completed & History' tab to review your submitted orders and visit details.
+              <Text style={{ fontSize: 12.5, color: '#475569', textAlign: 'center', marginBottom: 16, paddingHorizontal: 16, lineHeight: 18 }}>
+                {historyTasks.length > 0
+                  ? 'You have completed all scheduled calls. Open Completed above to review visits or add orders.'
+                  : 'When your manager assigns a visit or approves your Monthly Tour Plan, your calls will appear here.'}
               </Text>
               {historyTasks.length > 0 && (
                 <TouchableOpacity
-                  style={{ backgroundColor: '#1A3C6E', paddingVertical: 9, paddingHorizontal: 18, borderRadius: 6 }}
+                  style={{ backgroundColor: '#1A3C6E', minHeight: 44, paddingVertical: 10, paddingHorizontal: 18, borderRadius: 8, justifyContent: 'center' }}
                   onPress={() => setTaskTab('HISTORY')}
                 >
-                  <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12.5 }}>
-                    View Completed Calls & Orders ({historyTasks.length}) →
+                  <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
+                    View Completed Calls ({historyTasks.length})
                   </Text>
                 </TouchableOpacity>
               )}
@@ -1298,10 +1298,12 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
                         ]}
                       >
                         {task.status === 'SUSPENDED'
-                          ? 'SUSPENDED'
+                          ? 'Locked (Expired)'
                           : task.status === 'ORDER_PENDING'
-                          ? 'Visit Verified • Order Deferred'
-                          : task.status}
+                          ? 'Photo Saved • Order Pending'
+                          : task.status === 'IN_PROGRESS'
+                          ? 'Visit Active'
+                          : 'To Visit'}
                       </Text>
                     </View>
                   </View>
@@ -1331,25 +1333,13 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
                     </View>
                   )}
 
-                  {/* Geofence Distance Indicator & Locked Alert */}
+                  {/* Geofence Distance Indicator */}
                   {task.status !== 'SUSPENDED' && (
-                    <>
-                      {task.status === 'ASSIGNED' && isOutOfRange && (
-                        <View style={{ backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 6, padding: 8, marginTop: 4, marginBottom: 4 }}>
-                          <Text style={{ fontSize: 11, fontWeight: '700', color: '#B45309' }}>
-                            🔒 GEOFENCE LOCKED • VISIT PREVENTED
-                          </Text>
-                          <Text style={{ fontSize: 10.5, color: '#92400E', marginTop: 2 }}>
-                            You are currently {dist !== null ? formatDistance(dist) : 'detecting distance'} away. You must arrive on-site within {task.geofence_radius_m || 50}m of this location to start the visit call.
-                          </Text>
-                        </View>
-                      )}
-                      <DistanceIndicator
-                        distanceMeters={dist !== null ? dist : 99999}
-                        maxGeofenceRadiusM={task.geofence_radius_m}
-                        gpsAccuracyMeters={deviceCoords?.accuracy || 15}
-                      />
-                    </>
+                    <DistanceIndicator
+                      distanceMeters={dist !== null ? dist : Number.NaN}
+                      maxGeofenceRadiusM={task.geofence_radius_m}
+                      gpsAccuracyMeters={deviceCoords?.accuracy || 15}
+                    />
                   )}
 
                   {/* Action Buttons Row */}
@@ -1500,7 +1490,9 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
               </View>
 
               <View style={styles.historySummaryItem}>
-                <Text style={[styles.historySummaryValue, { color: '#0F8B5A' }]}>100%</Text>
+                <Text style={[styles.historySummaryValue, { color: historyMetrics.totalCalls > 0 ? '#0F8B5A' : '#94A3B8' }]}>
+                  {historyMetrics.totalCalls > 0 ? '100%' : '—'}
+                </Text>
                 <Text style={styles.historySummarySub}>Geofence Verified</Text>
               </View>
             </View>
@@ -1508,8 +1500,13 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
 
           {filteredHistoryTasks.length === 0 ? (
             <View style={styles.emptyCard}>
-              <Text style={styles.emptyText}>
-                No completed visits found for {historyDateFilter === 'ALL' ? 'history' : historyDateFilter}. Select another date above to view completed work.
+              <Text style={[styles.emptyText, { fontWeight: '700', color: '#0F172A', marginBottom: 4 }]}>
+                No Completed Visits Yet
+              </Text>
+              <Text style={[styles.emptyText, { textAlign: 'center' }]}>
+                {availableHistoryDates.length > 0 && historyDateFilter !== 'ALL'
+                  ? `No completed visits on ${historyDateFilter}. Choose All Dates above to view earlier visits.`
+                  : 'Complete a visit from Today\'s Agenda to see your logged calls and orders here.'}
               </Text>
             </View>
           ) : (
@@ -2385,14 +2382,18 @@ const styles = StyleSheet.create({
   headerSub: { fontSize: 11, color: '#CBD5E1', marginTop: 2 },
   simBox: {
     backgroundColor: '#FFFFFF',
-    marginHorizontal: 16,
-    marginTop: 12,
-    borderRadius: 8,
-    padding: 10,
+    marginHorizontal: 14,
+    marginTop: 10,
+    borderRadius: 10,
+    padding: 12,
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  simHeader: { fontSize: 11, fontWeight: '700', color: '#475569', marginBottom: 6 },
+  simHeader: { fontSize: 12, fontWeight: '700', color: '#0F172A' },
   simButtonsRow: { flexDirection: 'row', gap: 8 },
   simBtn: {
     flex: 1,
@@ -2489,54 +2490,56 @@ const styles = StyleSheet.create({
   directionsBtn: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#0284C7',
-    paddingVertical: 8,
-    borderRadius: 6,
-    alignItems: 'center',
-  },
-  directionsBtnText: { color: '#0284C7', fontWeight: '700', fontSize: 12 },
-  actionBtnPrimary: {
-    backgroundColor: '#1A3C6E',
+    borderColor: '#1A3C6E',
+    minHeight: 44,
     paddingVertical: 10,
-    borderRadius: 6,
+    borderRadius: 8,
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  directionsBtnText: { color: '#1A3C6E', fontWeight: '700', fontSize: 13 },
+  actionBtnPrimary: {
+    backgroundColor: '#0F8B5A',
+    minHeight: 46,
+    paddingVertical: 12,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   actionBtnSuccess: {
     backgroundColor: '#0F8B5A',
-    paddingVertical: 10,
-    borderRadius: 6,
+    minHeight: 46,
+    paddingVertical: 12,
+    borderRadius: 8,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   actionBtnInProgress: {
     backgroundColor: '#0F8B5A',
-    paddingVertical: 11,
-    borderRadius: 6,
+    minHeight: 46,
+    paddingVertical: 12,
+    borderRadius: 8,
     alignItems: 'center',
-    shadowColor: '#0F8B5A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 3,
+    justifyContent: 'center',
   },
   actionBtnOrderPending: {
-    backgroundColor: '#D97706',
-    paddingVertical: 11,
-    borderRadius: 6,
+    backgroundColor: '#B45309',
+    minHeight: 46,
+    paddingVertical: 12,
+    borderRadius: 8,
     alignItems: 'center',
-    shadowColor: '#D97706',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 3,
+    justifyContent: 'center',
   },
   skipOrderBtn: {
     backgroundColor: '#FFFBEB',
     borderWidth: 1,
     borderColor: '#FDE68A',
-    paddingVertical: 9,
+    minHeight: 44,
+    paddingVertical: 10,
     paddingHorizontal: 12,
-    borderRadius: 6,
+    borderRadius: 8,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   skipOrderBtnText: {
     color: '#B45309',
@@ -2626,12 +2629,13 @@ const styles = StyleSheet.create({
   },
   submitBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
   liveGpsBtn: {
-    backgroundColor: '#0B2545',
+    backgroundColor: '#1A3C6E',
+    minHeight: 44,
     paddingVertical: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     borderRadius: 8,
     alignItems: 'center',
-    marginBottom: 8,
+    justifyContent: 'center',
   },
   liveGpsBtnText: {
     color: '#FFFFFF',
@@ -2642,14 +2646,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: '#E2E8F0',
     borderRadius: 8,
-    padding: 3,
-    marginBottom: 12,
+    padding: 4,
+    marginHorizontal: 14,
+    marginTop: 12,
+    gap: 4,
   },
   segmentBtn: {
     flex: 1,
-    paddingVertical: 8,
+    minHeight: 44,
+    paddingVertical: 10,
     borderRadius: 6,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   segmentBtnActive: {
     backgroundColor: '#1A3C6E',
@@ -2774,13 +2782,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   historyDateChip: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    minHeight: 44,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
     borderRadius: 20,
     backgroundColor: '#F1F5F9',
     marginRight: 8,
     borderWidth: 1,
     borderColor: '#CBD5E1',
+    justifyContent: 'center',
   },
   historyDateChipActive: {
     backgroundColor: '#0F8B5A',

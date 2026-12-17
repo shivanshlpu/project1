@@ -595,8 +595,8 @@ export const OrdersManagementView: React.FC<OrdersManagementViewProps> = ({ lang
             }}
           >
             <option value="ALL">Delivery: All Statuses</option>
-            <option value="DELIVERED">🚚 Delivered (Stock Deducted)</option>
-            <option value="PENDING">⏳ Delivery Pending</option>
+            <option value="DELIVERED">Delivered (Stock Deducted)</option>
+            <option value="PENDING">Delivery Pending</option>
           </select>
         </div>
 
@@ -648,7 +648,7 @@ export const OrdersManagementView: React.FC<OrdersManagementViewProps> = ({ lang
             Showing {filteredOrders.length} of {orders.length} orders
           </div>
           <div style={{ fontSize: '12px', color: '#64748B' }}>
-            💡 Stock is deducted automatically as soon as an order is marked as delivered.
+            Stock is deducted automatically once an order is marked delivered.
           </div>
         </div>
 
@@ -663,7 +663,7 @@ export const OrdersManagementView: React.FC<OrdersManagementViewProps> = ({ lang
         ) : (
           <>
             <div className="orders-desktop-table" style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px', minWidth: '880px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '12.5px' }}>
               <thead>
                 <tr style={{ backgroundColor: '#F1F5F9', borderBottom: '1px solid #E2E8F0', color: '#475569' }}>
                   <th style={{ padding: '12px 16px', fontWeight: '700', fontSize: '12px' }}>Order # / Date</th>

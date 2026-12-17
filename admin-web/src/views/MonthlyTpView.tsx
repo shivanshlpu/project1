@@ -1286,19 +1286,21 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
       <div
         style={{
           display: 'flex',
-          gap: 4,
+          flexWrap: 'wrap',
+          gap: 6,
           background: '#F1F5F9',
           padding: 4,
           borderRadius: 8,
           marginBottom: 16,
-          width: 'fit-content',
+          maxWidth: '100%',
         }}
       >
         <button
           type="button"
           onClick={() => setActiveSubTab('schedules')}
+          className="btn-enterprise"
           style={{
-            padding: '7px 16px',
+            padding: '7px 14px',
             borderRadius: 6,
             border: 'none',
             fontSize: 12.5,
@@ -1306,15 +1308,14 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
-            gap: 8,
+            gap: 6,
             background: activeSubTab === 'schedules' ? '#FFFFFF' : 'transparent',
             color: activeSubTab === 'schedules' ? '#1A3C6E' : '#64748B',
-            boxShadow: activeSubTab === 'schedules' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
           }}
         >
           <Calendar size={15} />
           <span>
-            Monthly TP Schedules & Reimbursements
+            Schedules &amp; Claims
             {kpiStats.pendingCount > 0 ? (
               <span
                 style={{
@@ -1517,7 +1518,7 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
                   boxShadow: '0 1px 3px rgba(245, 158, 11, 0.15)',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <Clock size={20} color="#B45309" />
                   <span style={{ fontSize: 13, color: '#92400E', fontWeight: 600 }}>
                     <strong>Action Required:</strong> {info.count} Tour Plan{info.count > 1 ? 's are' : ' is'} awaiting review in <strong>{displayMonth} ({m})</strong> submitted by {info.mrNames.join(', ')}.
@@ -1548,7 +1549,7 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
 
           {/* Filter Bar */}
           <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 8, padding: '14px 18px', marginBottom: 18 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, alignItems: 'end' }}>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>TARGET MONTH</label>
                 <select
@@ -1625,6 +1626,23 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
                 </div>
               </div>
             </div>
+            {(selectedMr !== 'ALL' || selectedHq !== 'ALL' || selectedStatus !== 'ALL' || searchQuery.trim() !== '') && (
+              <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>Filters active ({filteredPlans.length} matching entries)</span>
+                <button
+                  type="button"
+                  className="btn-enterprise secondary sm"
+                  onClick={() => {
+                    setSelectedMr('ALL');
+                    setSelectedHq('ALL');
+                    setSelectedStatus('ALL');
+                    setSearchQuery('');
+                  }}
+                >
+                  Reset Filters
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Schedules Table */}
@@ -1679,8 +1697,9 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
                 )}
               </div>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', minWidth: 1080, borderCollapse: 'collapse', textAlign: 'left', fontSize: 12.5 }}>
+              <>
+              <div className="desktop-table-view" style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 12.5 }}>
                   <thead>
                     <tr style={{ background: '#F8FAFC', borderBottom: '1.5px solid #E2E8F0' }}>
                       <th style={{ padding: '11px 14px', fontWeight: 700, color: '#475569', width: '10%' }}>Date</th>
@@ -1884,6 +1903,81 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
                   </tbody>
                 </table>
               </div>
+
+              {/* Mobile TP Schedule Cards (<= 768px) */}
+              <div className="mobile-card-view">
+                <div className="mobile-record-list">
+                  {paginatedPlans.map((item, idx) => {
+                    const isProcessing = processingTpId === (item.entry_id || item.id);
+                    const reimbStatus = item.reimbursement_status || item.status;
+                    const isApproved = reimbStatus === 'APPROVED';
+                    const isRejected = reimbStatus === 'REJECTED';
+                    const { effectiveRate, effectiveAmount } = resolveItemBatchRateAndAmount(item);
+
+                    return (
+                      <div key={`mob-tp-${item.id}-${idx}`} className="mobile-record-card">
+                        <div className="mobile-record-header">
+                          <div>
+                            <div className="mobile-record-title">{item.mr_name}</div>
+                            <div style={{ fontSize: 12, color: '#1A3C6E', fontWeight: 700 }}>
+                              {formatDateDDMMYYYY(item.date)} • {item.hq_name}
+                            </div>
+                          </div>
+                          <span className={`status-pill ${isApproved ? 'success' : isRejected ? 'alert' : 'warning'}`}>
+                            {reimbStatus}
+                          </span>
+                        </div>
+                        <div className="mobile-record-meta">
+                          <div><strong>Destination:</strong> {item.destination || item.planned_area}</div>
+                          <div><strong>Route:</strong> {item.route_batch_code || 'Ad-hoc'}</div>
+                          <div className="tabular-nums"><strong>Rate:</strong> ₹{effectiveRate}/km</div>
+                          <div className="tabular-nums"><strong>Claim:</strong> ₹{effectiveAmount.toFixed(2)}</div>
+                        </div>
+                        {item.selected_locations && item.selected_locations.length > 0 && (
+                          <div style={{ fontSize: 11.5, color: '#0F8B5A', fontWeight: 600 }}>
+                            Planned stops: {item.selected_locations.map((l) => l.name).join(', ')}
+                          </div>
+                        )}
+                        <div className="mobile-record-actions">
+                          <button type="button" className="btn-enterprise secondary sm" onClick={() => setSelectedEntryForDetails(item)}>
+                            <Eye size={13} /> Details
+                          </button>
+                          {!isApproved && (
+                            <button
+                              type="button"
+                              className="btn-enterprise success sm"
+                              disabled={isProcessing}
+                              onClick={() => handleDecideReimbursement(item, 'APPROVED')}
+                            >
+                              <Check size={13} /> Approve
+                            </button>
+                          )}
+                          {!isRejected && (
+                            <button
+                              type="button"
+                              className="btn-enterprise secondary sm"
+                              style={{ color: '#DC2626', borderColor: '#FCA5A5' }}
+                              disabled={isProcessing}
+                              onClick={() => handleDecideReimbursement(item, 'REJECTED')}
+                            >
+                              <X size={13} /> Reject
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-enterprise danger sm"
+                            disabled={isProcessing}
+                            onClick={() => handleDeleteEntry(item)}
+                          >
+                            <Trash2 size={13} /> Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+              </>
             )}
 
             {/* Pagination Bar */}
@@ -1952,7 +2046,7 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
               </p>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', background: '#F1F5F9', padding: 3, borderRadius: 6 }}>
                 {(['ALL', 'PENDING', 'RESOLVED'] as const).map((st) => (
                   <button

@@ -50,6 +50,7 @@
 
   --space-mobile: 12px;
   --space-desktop: 20px;
+  --tap-min: 44px;
 }
 
 * {
@@ -80,4 +81,17 @@ h1, h2, h3, h4, h5, h6 {
 
 button, input, select, textarea {
   font-family: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }

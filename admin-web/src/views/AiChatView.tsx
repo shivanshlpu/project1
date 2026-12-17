@@ -1062,7 +1062,7 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
                 padding: '14px 18px',
                 overflowY: 'auto',
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
                 gap: '12px',
                 background: '#F8FAFC',
               }}

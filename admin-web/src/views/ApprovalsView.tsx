@@ -603,7 +603,7 @@ export const ApprovalsView: React.FC = () => {
       </div>
 
       {/* Main Table */}
-      <div className="enterprise-table-wrapper">
+      <div className="enterprise-table-wrapper desktop-table-view">
         <table className="enterprise-table">
           <thead>
             <tr>
@@ -908,23 +908,130 @@ export const ApprovalsView: React.FC = () => {
               </>
             )}
 
-            {/* Empty State */}
-            {suspendedTasks.length === 0 &&
-              approvals.filter((a) => (filterStatus === 'PENDING' ? a.status === 'PENDING' : a.status !== 'PENDING')).length === 0 &&
-              routeChangeRequests.filter((r) => (filterStatus === 'PENDING' ? r.status === 'PENDING' : r.status !== 'PENDING')).length === 0 && (
-              <tr>
-                <td colSpan={6} style={{ textAlign: 'center', padding: '36px', color: '#64748B' }}>
-                  <CheckCircle2 size={32} color="#0F8B5A" style={{ marginBottom: 8, display: 'block', margin: '0 auto 8px' }} />
-                  <div style={{ fontWeight: 600, fontSize: '14px', color: '#0F172A' }}>No Pending Approvals</div>
-                  <div style={{ fontSize: '12px', marginTop: 4 }}>
-                    All leave applications and suspended task review items are currently resolved.
-                  </div>
-                </td>
-              </tr>
-            )}
           </tbody>
         </table>
       </div>
+
+      {/* Mobile Approvals Card List (<= 768px) */}
+      <div className="mobile-card-view">
+        <div className="mobile-record-list">
+          {(filterType === 'ALL' || filterType === 'SUSPENDED_TASK') && filterStatus === 'PENDING' && suspendedTasks.map((st) => (
+            <div key={`mob-st-${st.id}`} className="mobile-record-card" style={{ borderColor: '#FECACA', background: '#FFF5F5' }}>
+              <div className="mobile-record-header">
+                <div>
+                  <div className="mobile-record-title">{st.title}</div>
+                  <div style={{ fontSize: 12, color: '#64748B' }}>{st.assigned_mr_name} • {st.location_name}</div>
+                </div>
+                <span className="status-pill alert">Suspended Task</span>
+              </div>
+              <div style={{ fontSize: 12, color: '#B91C1C' }}>
+                Overdue &gt;24h ({formatDateDDMMYYYY(st.suspended_at || st.date)})
+              </div>
+              <div className="mobile-record-actions">
+                <button
+                  type="button"
+                  className="btn-enterprise success sm"
+                  disabled={unsuspendingId === st.id}
+                  onClick={() => handleUnsuspendTask(st.id, st.assigned_mr_name, st.title)}
+                >
+                  <ShieldCheck size={13} /> {unsuspendingId === st.id ? '...' : 'Approve'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-enterprise danger sm"
+                  disabled={deletingTaskId === st.id}
+                  onClick={() => handleDeleteSuspendedTask(st.id, st.title)}
+                >
+                  <Trash2 size={13} /> Delete
+                </button>
+              </div>
+            </div>
+          ))}
+
+          {(filterType === 'ALL' || filterType === 'LEAVE') && approvals.filter((a) => {
+            if (filterStatus === 'PENDING') return a.status === 'PENDING';
+            if (filterStatus === 'RESOLVED') return a.status === 'APPROVED' || a.status === 'REJECTED';
+            return true;
+          }).map((item) => (
+            <div key={`mob-lv-${item.id}`} className="mobile-record-card">
+              <div className="mobile-record-header">
+                <div>
+                  <div className="mobile-record-title">{item.requester_name}</div>
+                  <div style={{ fontSize: 12, color: '#64748B' }}>{item.entity_type === 'LEAVE' ? 'Leave Request' : item.entity_type} • {formatDateDDMMYYYY(item.date)}</div>
+                </div>
+                <span className={`status-pill ${item.status === 'APPROVED' ? 'success' : item.status === 'REJECTED' ? 'alert' : 'warning'}`}>
+                  {item.status}
+                </span>
+              </div>
+              <div style={{ fontSize: 12.5, color: '#334155' }}>{item.details}</div>
+              {item.status === 'PENDING' && (
+                <div className="mobile-record-actions">
+                  <button
+                    type="button"
+                    className="btn-enterprise success sm"
+                    onClick={() => setActiveModal({ id: item.id, action: 'APPROVE', title: `Approve Leave for ${item.requester_name}`, type: 'LEAVE' })}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-enterprise secondary sm"
+                    style={{ color: 'var(--color-alert)' }}
+                    onClick={() => setActiveModal({ id: item.id, action: 'REJECT', title: `Reject Leave for ${item.requester_name}`, type: 'LEAVE' })}
+                  >
+                    Reject
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+
+          {(filterType === 'ALL' || filterType === 'ROUTE_CHANGE') && routeChangeRequests.filter((r) => {
+            if (filterStatus === 'PENDING') return r.status === 'PENDING';
+            if (filterStatus === 'RESOLVED') return r.status === 'APPROVED' || r.status === 'REJECTED';
+            return true;
+          }).map((rc) => (
+            <div key={`mob-rc-${rc.id}`} className="mobile-record-card">
+              <div className="mobile-record-header">
+                <div>
+                  <div className="mobile-record-title">{rc.mr_name} ({rc.hq_name || 'Shahdol'})</div>
+                  <div style={{ fontSize: 12, color: '#64748B' }}>Route Change • {formatDateDDMMYYYY(rc.date)}</div>
+                </div>
+                <span className={`status-pill ${rc.status === 'APPROVED' ? 'success' : rc.status === 'REJECTED' ? 'alert' : 'warning'}`}>
+                  {rc.status}
+                </span>
+              </div>
+              <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                {rc.original_batch_name} → {rc.requested_batch_name}
+              </div>
+              <div style={{ fontSize: 12, color: '#475569' }}>Reason: {rc.reason}</div>
+              {rc.status === 'PENDING' && (
+                <div className="mobile-record-actions">
+                  <button type="button" className="btn-enterprise success sm" onClick={() => handleReviewRouteChange(rc.id, 'APPROVE')}>
+                    Approve
+                  </button>
+                  <button type="button" className="btn-enterprise secondary sm" style={{ color: 'var(--color-alert)' }} onClick={() => handleReviewRouteChange(rc.id, 'REJECT')}>
+                    Reject
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Centered Empty State (visible across both Desktop and Mobile) */}
+      {(filterStatus === 'PENDING' ? suspendedTasks.length === 0 : resolvedTasks.length === 0) &&
+        approvals.filter((a) => (filterStatus === 'PENDING' ? a.status === 'PENDING' : filterStatus === 'RESOLVED' ? (a.status === 'APPROVED' || a.status === 'REJECTED') : true)).length === 0 &&
+        routeChangeRequests.filter((r) => (filterStatus === 'PENDING' ? r.status === 'PENDING' : filterStatus === 'RESOLVED' ? (r.status === 'APPROVED' || r.status === 'REJECTED') : true)).length === 0 && (
+        <div style={{ background: '#FFFFFF', border: '1px solid var(--color-border)', borderRadius: '8px', textAlign: 'center', padding: '36px 16px', color: '#64748B', marginTop: '12px' }}>
+          <CheckCircle2 size={32} color="#0F8B5A" style={{ display: 'block', margin: '0 auto 8px' }} />
+          <div style={{ fontWeight: 700, fontSize: '14px', color: '#0F172A' }}>No Approvals Matching Filter</div>
+          <div style={{ fontSize: '12.5px', marginTop: 4 }}>
+            All leave applications, route change requests, and suspended tasks in this view are resolved.
+          </div>
+        </div>
+      )}
 
       {/* Decision Modal for Leave / DCR */}
       {activeModal && (

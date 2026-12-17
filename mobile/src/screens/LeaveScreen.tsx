@@ -406,8 +406,9 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({
 
           {/* Date Range Inputs */}
           <View style={styles.rowTwoCols}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.label}>From Date (DD-MM-YYYY) *</Text>
+            <View style={{ flex: 1, minWidth: 130 }}>
+              <Text style={styles.label}>From Date *</Text>
+              <Text style={styles.dateHintLabel}>DD-MM-YYYY</Text>
               <TextInput
                 style={styles.input}
                 value={startDate}
@@ -416,8 +417,9 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({
               />
             </View>
 
-            <View style={{ flex: 1 }}>
-              <Text style={styles.label}>To Date (DD-MM-YYYY) *</Text>
+            <View style={{ flex: 1, minWidth: 130 }}>
+              <Text style={styles.label}>To Date *</Text>
+              <Text style={styles.dateHintLabel}>DD-MM-YYYY</Text>
               <TextInput
                 style={styles.input}
                 value={endDate}
@@ -696,8 +698,10 @@ const styles = StyleSheet.create({
   },
   tabSwitchBtn: {
     flex: 1,
-    paddingVertical: 8,
+    minHeight: 44,
+    paddingVertical: 10,
     alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: 6,
   },
   tabSwitchBtnActive: {
@@ -749,12 +753,14 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   categoryChip: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
+    minHeight: 44,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#CBD5E1',
     backgroundColor: '#FFFFFF',
+    justifyContent: 'center',
   },
   categoryChipActive: {
     borderColor: '#1A3C6E',
@@ -771,41 +777,52 @@ const styles = StyleSheet.create({
   },
   quickDatesRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 6,
-    marginBottom: 8,
+    gap: 8,
+    marginBottom: 10,
   },
   quickDatesLabel: {
-    fontSize: 11,
-    color: '#64748B',
-    fontWeight: '600',
+    fontSize: 11.5,
+    color: '#475569',
+    fontWeight: '700',
   },
   quickDateBtn: {
-    paddingVertical: 3,
-    paddingHorizontal: 8,
+    minHeight: 44,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     backgroundColor: '#F1F5F9',
-    borderRadius: 4,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: '#CBD5E1',
+    justifyContent: 'center',
   },
   quickDateBtnText: {
-    fontSize: 10.5,
+    fontSize: 11.5,
     color: '#1A3C6E',
     fontWeight: '700',
   },
   rowTwoCols: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: 10,
     marginBottom: 10,
+  },
+  dateHintLabel: {
+    fontSize: 10.5,
+    color: '#64748B',
+    marginTop: -4,
+    marginBottom: 4,
   },
   input: {
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    borderRadius: 6,
+    borderRadius: 8,
+    minHeight: 44,
     paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 12.5,
+    paddingVertical: 10,
+    fontSize: 13,
     color: '#0F172A',
   },
   textArea: {
@@ -852,22 +869,27 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   reasonPresetBtn: {
+    minHeight: 44,
     backgroundColor: '#F8FAFC',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    justifyContent: 'center',
   },
   reasonPresetText: {
-    fontSize: 10.5,
-    color: '#475569',
+    fontSize: 11.5,
+    color: '#334155',
+    fontWeight: '600',
   },
   submitBtn: {
     backgroundColor: '#1A3C6E',
+    minHeight: 48,
     paddingVertical: 12,
     borderRadius: 8,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   submitBtnDisabled: {
     opacity: 0.6,

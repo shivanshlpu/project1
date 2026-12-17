@@ -74,6 +74,7 @@ export const ServerStatusPill: React.FC<ServerStatusPillProps> = ({ compact = fa
           style={styles.compactDotOnlyBtn}
           onPress={() => setIsModalOpen(true)}
           activeOpacity={0.7}
+          accessibilityRole="button"
           accessibilityLabel={`Server status: ${status}`}
         >
           <View style={[styles.dotGlowRing, { borderColor: dotColor }]}>
@@ -178,7 +179,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#FEF2F2',
   },
   compactDotOnlyBtn: {
-    padding: 4,
+    minWidth: 44,
+    minHeight: 44,
+    padding: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -230,12 +233,15 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   testBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 6,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#CBD5E1',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   testBtnText: {
     fontSize: 11,
@@ -296,24 +302,28 @@ const styles = StyleSheet.create({
   },
   pingBtn: {
     flex: 1,
+    minHeight: 44,
     paddingVertical: 10,
     borderRadius: 8,
     backgroundColor: '#EFF6FF',
     borderWidth: 1,
     borderColor: '#BFDBFE',
     alignItems: 'center',
+    justifyContent: 'center',
   },
   pingBtnText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '700',
     color: '#1E40AF',
   },
   closeModalBtn: {
     flex: 1,
+    minHeight: 44,
     paddingVertical: 10,
     borderRadius: 8,
     backgroundColor: '#0F172A',
     alignItems: 'center',
+    justifyContent: 'center',
   },
   closeModalBtnText: {
     fontSize: 12,

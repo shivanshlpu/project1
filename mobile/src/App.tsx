@@ -853,6 +853,10 @@ export default function App() {
                 key={currentUser.id}
                 currentUserId={currentUser.id}
                 currentUserName={currentUser.name}
+                onNavigateToOrders={() => {
+                  setCurrentTab('profile');
+                  setMoreSubScreen('orders');
+                }}
               />
             )}
 
@@ -946,90 +950,96 @@ export default function App() {
                   <TouchableOpacity
                     style={styles.moreNavCard}
                     onPress={() => setMoreSubScreen('orders')}
+                    activeOpacity={0.75}
                   >
-                    <View style={[styles.moreNavIconCircle, { backgroundColor: '#E0F2FE' }]}>
-                      <Text style={{ fontSize: 18 }}>🛍️</Text>
+                    <View style={[styles.moreNavIconCircle, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}>
+                      <Text style={[styles.moreNavBadgeCode, { color: '#1D4ED8' }]}>OR</Text>
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.moreNavTitle}>Field Orders &amp; Deliveries</Text>
                       <Text style={styles.moreNavSubtitle}>View ordered products &amp; mark delivery completion</Text>
                     </View>
-                    <Text style={{ fontSize: 16, color: '#94A3B8', fontWeight: '700' }}>→</Text>
+                    <Text style={styles.moreNavChevron}>›</Text>
                   </TouchableOpacity>
 
                   {/* Monthly Tour Plan */}
                   <TouchableOpacity
                     style={styles.moreNavCard}
                     onPress={() => setMoreSubScreen('monthly_tp')}
+                    activeOpacity={0.75}
                   >
-                    <View style={[styles.moreNavIconCircle, { backgroundColor: '#EFF6FF' }]}>
-                      <Text style={{ fontSize: 18 }}>🗺️</Text>
+                    <View style={[styles.moreNavIconCircle, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}>
+                      <Text style={[styles.moreNavBadgeCode, { color: '#1A3C6E' }]}>TP</Text>
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.moreNavTitle}>Monthly Tour Plan (TP)</Text>
-                      <Text style={styles.moreNavSubtitle}>Plan monthly travel across HQs, areas &amp; KOLs</Text>
+                      <Text style={styles.moreNavSubtitle}>Plan monthly travel across HQs, areas &amp; doctors</Text>
                     </View>
-                    <Text style={{ fontSize: 16, color: '#94A3B8', fontWeight: '700' }}>→</Text>
+                    <Text style={styles.moreNavChevron}>›</Text>
                   </TouchableOpacity>
 
                   {/* Stocklist & Inventory */}
                   <TouchableOpacity
                     style={styles.moreNavCard}
                     onPress={() => setMoreSubScreen('stocklist')}
+                    activeOpacity={0.75}
                   >
-                    <View style={[styles.moreNavIconCircle, { backgroundColor: '#F0FDF4' }]}>
-                      <Text style={{ fontSize: 18 }}>📦</Text>
+                    <View style={[styles.moreNavIconCircle, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
+                      <Text style={[styles.moreNavBadgeCode, { color: '#0F8B5A' }]}>ST</Text>
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.moreNavTitle}>Point-of-Care Stocklist</Text>
-                      <Text style={styles.moreNavSubtitle}>Real-time stock availability &amp; shortage per HQ</Text>
+                      <Text style={styles.moreNavSubtitle}>Live stock availability &amp; shortage per HQ</Text>
                     </View>
-                    <Text style={{ fontSize: 16, color: '#94A3B8', fontWeight: '700' }}>→</Text>
+                    <Text style={styles.moreNavChevron}>›</Text>
                   </TouchableOpacity>
 
                   {/* Sales Competitions & Rewards */}
                   <TouchableOpacity
                     style={styles.moreNavCard}
                     onPress={() => setMoreSubScreen('competition')}
+                    activeOpacity={0.75}
                   >
-                    <View style={[styles.moreNavIconCircle, { backgroundColor: '#FEF3C7' }]}>
-                      <Text style={{ fontSize: 18 }}>🏆</Text>
+                    <View style={[styles.moreNavIconCircle, { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]}>
+                      <Text style={[styles.moreNavBadgeCode, { color: '#B45309' }]}>RW</Text>
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.moreNavTitle}>Sales Competitions &amp; Rewards</Text>
                       <Text style={styles.moreNavSubtitle}>Track live sales targets &amp; claim cash rewards</Text>
                     </View>
-                    <Text style={{ fontSize: 16, color: '#94A3B8', fontWeight: '700' }}>→</Text>
+                    <Text style={styles.moreNavChevron}>›</Text>
                   </TouchableOpacity>
 
                   {/* Propose New Route Batch */}
                   <TouchableOpacity
                     style={styles.moreNavCard}
                     onPress={() => setMoreSubScreen('propose_batch')}
+                    activeOpacity={0.75}
                   >
-                    <View style={[styles.moreNavIconCircle, { backgroundColor: '#ECFDF5' }]}>
-                      <Text style={{ fontSize: 18 }}>🛣️</Text>
+                    <View style={[styles.moreNavIconCircle, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
+                      <Text style={[styles.moreNavBadgeCode, { color: '#047857' }]}>RB</Text>
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.moreNavTitle}>Propose Route Batch</Text>
-                      <Text style={styles.moreNavSubtitle}>Submit new itinerary routes to Admin for review &amp; approval</Text>
+                      <Text style={styles.moreNavSubtitle}>Submit new travel routes to Admin for approval</Text>
                     </View>
-                    <Text style={{ fontSize: 16, color: '#94A3B8', fontWeight: '700' }}>→</Text>
+                    <Text style={styles.moreNavChevron}>›</Text>
                   </TouchableOpacity>
 
                   {/* Travel Reimbursements */}
                   <TouchableOpacity
                     style={styles.moreNavCard}
                     onPress={() => setMoreSubScreen('reimbursements')}
+                    activeOpacity={0.75}
                   >
-                    <View style={[styles.moreNavIconCircle, { backgroundColor: '#F0FDF4' }]}>
-                      <Text style={{ fontSize: 18 }}>💰</Text>
+                    <View style={[styles.moreNavIconCircle, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
+                      <Text style={[styles.moreNavBadgeCode, { color: '#0F8B5A' }]}>TR</Text>
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.moreNavTitle}>Travel Reimbursements</Text>
-                      <Text style={styles.moreNavSubtitle}>Eligible batch payouts &amp; completed task history (100% policy)</Text>
+                      <Text style={styles.moreNavSubtitle}>Verified mileage payouts &amp; route completion log</Text>
                     </View>
-                    <Text style={{ fontSize: 16, color: '#94A3B8', fontWeight: '700' }}>→</Text>
+                    <Text style={styles.moreNavChevron}>›</Text>
                   </TouchableOpacity>
                 </View>
 
@@ -1087,7 +1097,7 @@ export default function App() {
                       <ActivityIndicator size="small" color="#15803D" />
                     ) : (
                       <Text style={styles.updateProfileBtnText}>
-                        🚀 Check for Updates (Installed v{effectiveVersion})
+                        Check for App Updates (v{effectiveVersion})
                       </Text>
                     )}
                   </TouchableOpacity>
@@ -1102,7 +1112,7 @@ export default function App() {
                       <ActivityIndicator size="small" color="#0284C7" />
                     ) : (
                       <Text style={styles.resyncProfileBtnText}>
-                        🔄 Reset Local Cache &amp; Re-sync from Admin
+                        Reset Local Cache &amp; Re-sync
                       </Text>
                     )}
                   </TouchableOpacity>
@@ -1202,12 +1212,13 @@ const styles = StyleSheet.create({
   },
   safeArea: { flex: 1, backgroundColor: '#FFFFFF' },
   topHeader: {
-    height: 56,
+    minHeight: 58,
     backgroundColor: '#1A3C6E',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 14,
+    paddingVertical: 6,
   },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   logoBadge: {
@@ -1236,33 +1247,37 @@ const styles = StyleSheet.create({
   },
   updateProfileBtn: {
     width: '100%',
+    minHeight: 44,
     paddingVertical: 11,
-    borderRadius: 6,
+    borderRadius: 8,
     backgroundColor: '#F0FDF4',
     borderWidth: 1,
     borderColor: '#BBF7D0',
     alignItems: 'center',
+    justifyContent: 'center',
     marginBottom: 10,
   },
   updateProfileBtnText: {
     color: '#15803D',
     fontWeight: '700',
-    fontSize: 12,
+    fontSize: 12.5,
   },
   resyncProfileBtn: {
     width: '100%',
+    minHeight: 44,
     paddingVertical: 11,
-    borderRadius: 6,
+    borderRadius: 8,
     backgroundColor: '#F0F9FF',
     borderWidth: 1,
     borderColor: '#BAE6FD',
     alignItems: 'center',
+    justifyContent: 'center',
     marginBottom: 10,
   },
   resyncProfileBtnText: {
-    color: '#0284C7',
+    color: '#0369A1',
     fontWeight: '700',
-    fontSize: 12,
+    fontSize: 12.5,
   },
   serverProfileBtn: {
     width: '100%',
@@ -1289,17 +1304,18 @@ const styles = StyleSheet.create({
   networkToggleText: { color: '#FFFFFF', fontSize: 9.5, fontWeight: '700' },
   logoutBtn: {
     backgroundColor: '#DC2626',
-    paddingHorizontal: 11,
-    paddingVertical: 5.5,
-    borderRadius: 6,
+    minHeight: 44,
+    minWidth: 64,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
   logoutBtnText: {
     color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.3,
+    fontSize: 12,
+    fontWeight: '700',
   },
   screenContainer: { flex: 1, backgroundColor: '#F8FAFC' },
   profileContainer: { flex: 1, padding: 14 },
@@ -1341,12 +1357,16 @@ const styles = StyleSheet.create({
   deviceRowVal: { fontSize: 10.5, color: '#1E293B', fontWeight: '600' },
   logoutLargeBtn: {
     width: '100%',
+    minHeight: 44,
     paddingVertical: 10,
-    borderRadius: 6,
-    backgroundColor: '#FEE2E2',
+    borderRadius: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  logoutLargeBtnText: { color: '#DC2626', fontWeight: '700', fontSize: 12 },
+  logoutLargeBtnText: { color: '#DC2626', fontWeight: '700', fontSize: 13 },
   headerInstallBtn: {
     backgroundColor: '#0F8B5A',
     paddingHorizontal: 10,
@@ -1410,20 +1430,23 @@ const styles = StyleSheet.create({
   },
   installProfileBtn: {
     width: '100%',
+    minHeight: 44,
     paddingVertical: 11,
-    borderRadius: 6,
+    borderRadius: 8,
     backgroundColor: '#0F8B5A',
     alignItems: 'center',
+    justifyContent: 'center',
     marginBottom: 10,
   },
   installProfileBtnText: {
     color: '#FFFFFF',
     fontWeight: '800',
-    fontSize: 12,
+    fontSize: 12.5,
   },
   moreNavCard: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 62,
     backgroundColor: '#FFFFFF',
     padding: 12,
     borderRadius: 10,
@@ -1431,27 +1454,34 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
     gap: 12,
-    shadowColor: '#000',
-    shadowOpacity: 0.03,
-    shadowOffset: { width: 0, height: 1 },
-    shadowRadius: 3,
-    elevation: 1,
   },
   moreNavIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  moreNavTitle: {
+  moreNavBadgeCode: {
     fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  moreNavChevron: {
+    fontSize: 20,
+    color: '#64748B',
+    fontWeight: '600',
+    paddingLeft: 4,
+  },
+  moreNavTitle: {
+    fontSize: 13.5,
     fontWeight: '700',
     color: '#0F172A',
   },
   moreNavSubtitle: {
-    fontSize: 11,
-    color: '#64748B',
+    fontSize: 11.5,
+    color: '#475569',
     marginTop: 2,
   },
   logoutModalOverlay: {
@@ -1511,29 +1541,28 @@ const styles = StyleSheet.create({
   },
   logoutModalCancelBtn: {
     flex: 1,
+    minHeight: 44,
     backgroundColor: '#F1F5F9',
     paddingVertical: 11,
     borderRadius: 8,
     alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1,
     borderColor: '#CBD5E1',
   },
   logoutModalCancelBtnText: {
-    color: '#475569',
+    color: '#334155',
     fontWeight: '700',
     fontSize: 13,
   },
   logoutModalConfirmBtn: {
     flex: 1,
+    minHeight: 44,
     backgroundColor: '#DC2626',
     paddingVertical: 11,
     borderRadius: 8,
     alignItems: 'center',
-    shadowColor: '#DC2626',
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
+    justifyContent: 'center',
   },
   logoutModalConfirmBtnText: {
     color: '#FFFFFF',

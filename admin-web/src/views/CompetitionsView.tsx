@@ -467,21 +467,17 @@ export const CompetitionsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Segment Tabs - Swipeable on mobile */}
+      {/* Segment Tabs */}
       <div
         style={{
           display: 'flex',
+          flexWrap: 'wrap',
           gap: 6,
           background: 'var(--color-surface-secondary)',
           padding: 4,
           borderRadius: 8,
           marginBottom: 16,
           border: '1px solid var(--color-border)',
-          overflowX: 'auto',
-          whiteSpace: 'nowrap',
-          WebkitOverflowScrolling: 'touch',
-          scrollbarWidth: 'none',
-          flexWrap: 'nowrap',
         }}
       >
         <button
@@ -537,7 +533,7 @@ export const CompetitionsView: React.FC = () => {
       {activeTab === 'CAMPAIGNS' && (
         <>
           {/* Active Campaigns Cards Row */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14, marginBottom: 20 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 14, marginBottom: 20 }}>
             {competitions.map((comp) => {
               const isSelected = selectedCompId === comp.id;
               return (

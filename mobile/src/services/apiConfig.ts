@@ -189,20 +189,19 @@ export const ApiConfig = {
   },
 
   warmupServer(): void {
-    const baseUrl = DEFAULT_API_URL;
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 25000);
-      fetch(`${baseUrl}/health`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        signal: controller.signal,
+    this.getBaseUrl()
+      .then((baseUrl) => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 25000);
+        return fetch(`${baseUrl}/health`, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        })
+          .then(() => clearTimeout(timeoutId))
+          .catch(() => clearTimeout(timeoutId));
       })
-        .then(() => clearTimeout(timeoutId))
-        .catch(() => clearTimeout(timeoutId));
-    } catch {
-      // Non-blocking fire-and-forget
-    }
+      .catch(() => {});
   },
 
   async fetchWithRetry(
@@ -263,7 +262,7 @@ export const ApiConfig = {
   },
 
   async testConnection(targetUrl?: string): Promise<{ ok: boolean; message: string; latency?: number; data?: any }> {
-    const baseUrl = targetUrl || DEFAULT_API_URL;
+    const baseUrl = targetUrl || (await this.getBaseUrl());
     const start = Date.now();
 
     try {
