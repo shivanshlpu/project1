@@ -1,4 +1,6 @@
 import { Injectable, Controller, Post, Get, Patch, Body, Param, Query, UseGuards, Module } from '@nestjs/common';
+import { cert, getApps, initializeApp } from 'firebase-admin/app';
+import { getMessaging, Messaging } from 'firebase-admin/messaging';
 import { DatabaseService } from '../../database/database.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser } from '../../common/current-user.decorator';
@@ -11,16 +13,89 @@ export class RegisterDeviceDto {
   fcm_token: string;
 }
 
+export class UnregisterDeviceDto {
+  @IsOptional()
+  @IsString()
+  fcm_token?: string;
+}
+
 @Injectable()
 export class NotificationsService {
+  private firebaseWarnedMissing = false;
+
   constructor(private readonly db: DatabaseService) {}
 
+  private getFirebaseMessaging(): Messaging | null {
+    try {
+      if (getApps().length > 0) {
+        return getMessaging(getApps()[0]);
+      }
+      const rawCred =
+        process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim() ||
+        process.env.FIREBASE_SERVICE_ACCOUNT_BASE64?.trim();
+      if (!rawCred) {
+        if (!this.firebaseWarnedMissing && process.env.NODE_ENV !== 'test') {
+          this.firebaseWarnedMissing = true;
+          console.warn(
+            '[Push] FIREBASE_SERVICE_ACCOUNT_JSON not configured; background FCM pushes disabled (DB notifications still active).',
+          );
+        }
+        return null;
+      }
+
+      const jsonText = rawCred.startsWith('{')
+        ? rawCred
+        : Buffer.from(rawCred, 'base64').toString('utf8');
+      const serviceAccount = JSON.parse(jsonText);
+      const app = initializeApp({
+        credential: cert(serviceAccount),
+      });
+      return getMessaging(app);
+    } catch (err: any) {
+      console.warn('[Push] Failed to initialize Firebase Admin SDK:', err?.message);
+      return null;
+    }
+  }
+
   async registerDevice(userId: string, token: string) {
-    if (!token || !userId) return { message: 'Invalid token or user id' };
-    this.db.fcmTokens.set(userId, token);
+    const cleanToken = String(token || '').trim();
+    if (!cleanToken || !userId) return { message: 'Invalid token or user id', registered: false };
+    if (cleanToken.startsWith('DEVICE_') || cleanToken.startsWith('ExponentPushToken[') || cleanToken.startsWith('ExpoPushToken[')) {
+      console.warn(`[Push] Ignoring non-FCM token for user ${userId}: ${cleanToken.substring(0, 20)}...`);
+      return { message: 'Only native Android FCM tokens are accepted', registered: false };
+    }
+
+    // Deduplicate: ensure a shared/reassigned phone token belongs only to the active signed-in user
+    for (const [existingUserId, existingToken] of this.db.fcmTokens.entries()) {
+      if (existingUserId !== userId && existingToken === cleanToken) {
+        this.db.fcmTokens.delete(existingUserId);
+      }
+    }
+
+    this.db.fcmTokens.set(userId, cleanToken);
     this.db.persistToDisk();
-    console.log(`[Push] Device token registered successfully for user ${userId}: ${token.substring(0, 20)}...`);
-    return { message: 'FCM / Expo device token registered successfully' };
+    console.log(`[Push] Native FCM token registered for user ${userId}: ${cleanToken.substring(0, 16)}...`);
+    return { message: 'FCM device token registered successfully', registered: true };
+  }
+
+  async unregisterDevice(userId: string, token?: string) {
+    const cleanToken = String(token || '').trim();
+    let removed = false;
+    if (cleanToken) {
+      for (const [uid, existingToken] of this.db.fcmTokens.entries()) {
+        if (uid === userId || existingToken === cleanToken) {
+          this.db.fcmTokens.delete(uid);
+          removed = true;
+        }
+      }
+    } else if (this.db.fcmTokens.has(userId)) {
+      this.db.fcmTokens.delete(userId);
+      removed = true;
+    }
+    if (removed) {
+      this.db.persistToDisk();
+    }
+    return { message: 'Device token unregistered', unregistered: removed };
   }
 
   async getMyNotifications(userId: string, unreadOnly = false) {
@@ -81,45 +156,56 @@ export class NotificationsService {
         ? 'ahtri_approvals'
         : 'ahtri_tasks');
 
-    // 3. Dispatch to remote mobile device via Expo Push Gateway if valid Expo push token
+    // 3. Dispatch directly via Firebase Cloud Messaging (FCM v1)
     const token = this.db.fcmTokens.get(userId);
-    if (!token) {
-      console.log(`[Push] No push token registered yet for user ${userId}; notification stored in database.`);
+    if (!token || token.startsWith('DEVICE_') || token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken[')) {
+      console.log(`[Push] No valid native FCM token registered for user ${userId}; notification stored in database.`);
       return notif;
     }
 
-    if (token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken[')) {
-      try {
-        const payload = {
-          to: token,
-          sound: 'default',
+    const messaging = this.getFirebaseMessaging();
+    if (!messaging) {
+      return notif;
+    }
+
+    try {
+      const stringData: Record<string, string> = {
+        channelId: String(channelId),
+        notificationId: String(notif.id),
+      };
+      if (data && typeof data === 'object') {
+        for (const [k, v] of Object.entries(data)) {
+          if (v !== undefined && v !== null) {
+            stringData[k] = typeof v === 'string' ? v : JSON.stringify(v);
+          }
+        }
+      }
+
+      const messageId = await messaging.send({
+        token,
+        notification: {
           title,
           body,
-          channelId,
+        },
+        android: {
           priority: 'high',
-          _displayInForeground: true,
-          data: {
-            ...(data || {}),
+          notification: {
             channelId,
-            notificationId: notif.id,
+            sound: 'default',
           },
-        };
-
-        const res = await fetch('https://exp.host/--/api/v2/push/send', {
-          method: 'POST',
-          headers: {
-            'Accept': 'application/json',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(payload),
-        });
-        const result = await res.json();
-        console.log(`[Push] Dispatched push notification to ${userId} [channel: ${channelId}]:`, result);
-      } catch (err: any) {
-        console.warn(`[Push] Error dispatching push notification to ${userId}:`, err?.message);
+        },
+        data: stringData,
+      });
+      console.log(`[Push] Dispatched direct FCM push to ${userId} [channel: ${channelId}]: ${messageId}`);
+    } catch (err: any) {
+      console.warn(`[Push] Error dispatching FCM push to ${userId}:`, err?.code || err?.message);
+      if (
+        err?.code === 'messaging/registration-token-not-registered' ||
+        err?.code === 'messaging/invalid-registration-token'
+      ) {
+        this.db.fcmTokens.delete(userId);
+        this.db.persistToDisk();
       }
-    } else {
-      console.log(`[Push] Device token for user ${userId} registered (${token.substring(0, 15)}...); notification persisted in DB for mobile sync.`);
     }
 
     return notif;
@@ -134,6 +220,11 @@ export class NotificationsController {
   @Post('register-device')
   async registerDevice(@CurrentUser() user: any, @Body() dto: RegisterDeviceDto) {
     return this.notificationsService.registerDevice(user.id, dto.fcm_token);
+  }
+
+  @Post('unregister-device')
+  async unregisterDevice(@CurrentUser() user: any, @Body() dto: UnregisterDeviceDto) {
+    return this.notificationsService.unregisterDevice(user.id, dto?.fcm_token);
   }
 
   @Get('my')

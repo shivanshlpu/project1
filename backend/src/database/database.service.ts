@@ -1224,12 +1224,15 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
             }
           }
 
-          // Authoritative sync: load headquarters from Supabase
+          // Sync headquarters from Supabase without dropping recently created unsynced local HQs
           const { data: remoteHqs, error: hqErr } = await client.from('headquarters').select('*');
           if (!hqErr && Array.isArray(remoteHqs) && remoteHqs.length > 0) {
             console.log(`[DatabaseService] Synced ${remoteHqs.length} headquarters from Supabase.`);
             const remoteHqIds = new Set(remoteHqs.map((h) => h.id));
-            this.headquarters = this.headquarters.filter((h) => remoteHqIds.has(h.id));
+            const recentThresholdMs = Date.now() - 10 * 60 * 1000;
+            this.headquarters = this.headquarters.filter(
+              (h) => remoteHqIds.has(h.id) || (h.created_at && Date.parse(h.created_at) >= recentThresholdMs),
+            );
             for (const rh of remoteHqs) {
               const idx = this.headquarters.findIndex((h) => h.id === rh.id || h.name.toLowerCase() === rh.name.toLowerCase());
               const cleanHq: Headquarter = {
@@ -1250,21 +1253,40 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
             }
           }
 
-          // Sync tasks with Supabase (Authoritative: prune tasks deleted in Supabase or marked deleted)
+          // Sync tasks with Supabase safely: never wipe local tasks on empty remote response,
+          // and preserve completed / in-progress / recently created unsynced local tasks.
           const { data: remoteTasks, error: taskErr } = await client.from('tasks').select('*');
           if (!taskErr && Array.isArray(remoteTasks)) {
             console.log(`[DatabaseService] Synced ${remoteTasks.length} tasks from Supabase.`);
             const DUMMY_IDS = new Set(['task-01', 'task-02', 'task-03', 'task-04', 'task-05']);
             const cleanRemoteTasks = remoteTasks.filter((rt) => !DUMMY_IDS.has(rt.id) && !this.deletedTaskIds.has(rt.id));
-            const remoteTaskIds = new Set(cleanRemoteTasks.map((t) => t.id));
-            this.tasks = this.tasks.filter((t) => remoteTaskIds.has(t.id) && !this.deletedTaskIds.has(t.id));
-            for (const rt of cleanRemoteTasks) {
-              const idx = this.tasks.findIndex((t) => t.id === rt.id);
-              if (idx >= 0) {
-                this.tasks[idx] = { ...this.tasks[idx], ...rt };
-              } else {
-                this.tasks.push(rt);
+            if (cleanRemoteTasks.length > 0) {
+              const remoteTaskIds = new Set(cleanRemoteTasks.map((t) => t.id));
+              const recentThresholdMs = Date.now() - 10 * 60 * 1000;
+              this.tasks = this.tasks.filter(
+                (t) =>
+                  !DUMMY_IDS.has(t.id) &&
+                  !this.deletedTaskIds.has(t.id) &&
+                  (remoteTaskIds.has(t.id) ||
+                    t.status === 'COMPLETED' ||
+                    t.status === 'IN_PROGRESS' ||
+                    (t.created_at && Date.parse(t.created_at) >= recentThresholdMs)),
+              );
+              for (const rt of cleanRemoteTasks) {
+                const idx = this.tasks.findIndex((t) => t.id === rt.id);
+                if (idx >= 0) {
+                  const local = this.tasks[idx];
+                  const keepLocalCompletion =
+                    (local.status === 'COMPLETED' && rt.status !== 'COMPLETED') ||
+                    (local.status === 'IN_PROGRESS' && rt.status === 'ASSIGNED');
+                  this.tasks[idx] = keepLocalCompletion ? { ...rt, ...local } : { ...local, ...rt };
+                } else {
+                  this.tasks.push(rt);
+                }
               }
+            } else {
+              // Empty remote response: only strip dummy seeds and explicit deletions without wiping real tasks
+              this.tasks = this.tasks.filter((t) => !DUMMY_IDS.has(t.id) && !this.deletedTaskIds.has(t.id));
             }
           }
 
@@ -3436,7 +3458,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
 
     // 4. Doctors / Healthcare Points of Care
     if (process.env.NODE_ENV === 'test') {
-      const today = new Date().toISOString().split('T')[0];
+      const _now = new Date();
+      const today = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, '0')}-${String(_now.getDate()).padStart(2, '0')}`;
       this.doctors = [
         {
           id: 'doc-01',

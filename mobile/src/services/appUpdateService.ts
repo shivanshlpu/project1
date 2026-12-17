@@ -39,11 +39,11 @@ export type UpdateProgressCallback = (progress: DownloadProgressPayload) => void
 export const CURRENT_APP_VERSION =
   Constants.expoConfig?.version ||
   (Constants as any).manifest2?.extra?.expoClient?.version ||
-  '1.0.62';
+  '1.0.63';
 
 export const CURRENT_APP_VERSION_CODE =
   Constants.expoConfig?.android?.versionCode ||
-  63;
+  64;
 
 const UPDATE_STORAGE_KEYS = {
   INSTALLED_VERSION: '@ahtri_installed_version',
@@ -58,6 +58,24 @@ export function formatBytes(bytes: number): string {
   if (mb >= 1) return `${mb.toFixed(1)} MB`;
   const kb = bytes / 1024;
   return `${kb.toFixed(0)} KB`;
+}
+
+export function isTrustedApkDownloadUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'github.com') {
+      return parsed.pathname.startsWith('/shivanshlpu/project1/releases/');
+    }
+    return (
+      host === 'objects.githubusercontent.com' ||
+      host === 'release-assets.githubusercontent.com' ||
+      host === 'ahtri-backend.onrender.com'
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function compareSemVer(v1: string, v2: string): number {
@@ -207,7 +225,7 @@ export const AppUpdateService = {
     const currentCode = CURRENT_APP_VERSION_CODE;
 
     
-    if (info.isActive === false || !info.downloadUrl) {
+    if (info.isActive === false || !info.downloadUrl || !isTrustedApkDownloadUrl(info.downloadUrl)) {
       return {
         hasUpdate: false,
         isMandatory: false,
@@ -250,6 +268,13 @@ export const AppUpdateService = {
     try {
       if (!downloadUrl) {
         return { success: false, error: 'No download URL provided' };
+      }
+
+      if (!isTrustedApkDownloadUrl(downloadUrl)) {
+        return {
+          success: false,
+          error: 'Update rejected: Download URL is not on the verified HTTPS release origin.',
+        };
       }
 
       
@@ -304,9 +329,21 @@ export const AppUpdateService = {
       }
 
       
-      const fileInfo = await FileSystem.getInfoAsync(downloadResult.uri);
+      const fileInfo = await FileSystem.getInfoAsync(downloadResult.uri, { size: true });
       if (!fileInfo.exists || ('size' in fileInfo && fileInfo.size < 1000000)) {
+        await FileSystem.deleteAsync(downloadResult.uri, { idempotent: true }).catch(() => {});
         throw new Error('APK package is still finalizing on cloud build (takes ~5-7 mins). Please retry shortly.');
+      }
+
+      // Verify APK ZIP container magic signature ('PK\x03\x04' -> 'UEsDBA' / 'UEsF' / 'UEs') before invoking installer
+      const headerBase64 = await FileSystem.readAsStringAsync(downloadResult.uri, {
+        encoding: FileSystem.EncodingType.Base64,
+        position: 0,
+        length: 4,
+      });
+      if (!headerBase64 || !headerBase64.startsWith('UEs')) {
+        await FileSystem.deleteAsync(downloadResult.uri, { idempotent: true }).catch(() => {});
+        throw new Error('Security check failed: Downloaded file is not a valid signed Android APK archive.');
       }
 
       

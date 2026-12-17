@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { escapeHtml, sanitizeCsvCell } from '../utils/htmlSanitizer';
 import {
   Calendar,
   Filter,
@@ -1090,21 +1091,21 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
     ];
 
     const rows = filteredPlans.map((p) => [
-      `"${formatDateDDMMYYYY(p.date)}"`,
-      `"${p.month}"`,
-      `"${p.mr_name.replace(/"/g, '""')}"`,
-      `"${p.hq_name.replace(/"/g, '""')}"`,
-      `"${(p.destination || p.planned_area).replace(/"/g, '""')}"`,
-      `"${(p.route_batch_code || '').replace(/"/g, '""')}"`,
-      `"${(p.route || (p.route_stops || []).join(' -> ')).replace(/"/g, '""')}"`,
-      `"${p.distance_km ?? ''}"`,
-      `"${p.reimbursement_rate ?? ''}"`,
-      `"${p.reimbursement_amount ?? ''}"`,
-      `"${p.reimbursement_status || ''}"`,
-      `"${p.work_type.replace(/"/g, '""')}"`,
-      `"${(p.planned_kol_drs || '').replace(/"/g, '""')}"`,
-      `"${(p.planned_activity || '').replace(/"/g, '""')}"`,
-      `"${p.status}"`,
+      sanitizeCsvCell(formatDateDDMMYYYY(p.date)),
+      sanitizeCsvCell(p.month),
+      sanitizeCsvCell(p.mr_name),
+      sanitizeCsvCell(p.hq_name),
+      sanitizeCsvCell(p.destination || p.planned_area),
+      sanitizeCsvCell(p.route_batch_code || ''),
+      sanitizeCsvCell(p.route || (p.route_stops || []).join(' -> ')),
+      sanitizeCsvCell(p.distance_km ?? ''),
+      sanitizeCsvCell(p.reimbursement_rate ?? ''),
+      sanitizeCsvCell(p.reimbursement_amount ?? ''),
+      sanitizeCsvCell(p.reimbursement_status || ''),
+      sanitizeCsvCell(p.work_type),
+      sanitizeCsvCell(p.planned_kol_drs || ''),
+      sanitizeCsvCell(p.planned_activity || ''),
+      sanitizeCsvCell(p.status),
     ]);
 
     const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
@@ -1139,15 +1140,15 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
       .map(
         (p) => `
       <tr>
-        <td>${formatDateDDMMYYYY(p.date)}</td>
-        <td><strong>${p.mr_name}</strong></td>
-        <td>${p.hq_name}</td>
-        <td>${p.destination || p.planned_area}</td>
-        <td>${p.route_batch_code || 'Manual'} - ${p.route || p.planned_area}</td>
-        <td>${p.distance_km ? `${p.distance_km} km` : '-'}</td>
-        <td>${p.reimbursement_rate ? `₹${p.reimbursement_rate}` : '-'}</td>
-        <td>${p.reimbursement_amount ? `<strong>₹${p.reimbursement_amount}</strong>` : '-'}</td>
-        <td><span class="badge ${p.reimbursement_status === 'APPROVED' ? 'approved' : p.reimbursement_status === 'REJECTED' ? 'rejected' : 'pending'}">${p.reimbursement_status || p.status}</span></td>
+        <td>${escapeHtml(formatDateDDMMYYYY(p.date))}</td>
+        <td><strong>${escapeHtml(p.mr_name)}</strong></td>
+        <td>${escapeHtml(p.hq_name)}</td>
+        <td>${escapeHtml(p.destination || p.planned_area)}</td>
+        <td>${escapeHtml(p.route_batch_code || 'Manual')} - ${escapeHtml(p.route || p.planned_area)}</td>
+        <td>${p.distance_km ? `${escapeHtml(p.distance_km)} km` : '-'}</td>
+        <td>${p.reimbursement_rate ? `₹${escapeHtml(p.reimbursement_rate)}` : '-'}</td>
+        <td>${p.reimbursement_amount ? `<strong>₹${escapeHtml(p.reimbursement_amount)}</strong>` : '-'}</td>
+        <td><span class="badge ${p.reimbursement_status === 'APPROVED' ? 'approved' : p.reimbursement_status === 'REJECTED' ? 'rejected' : 'pending'}">${escapeHtml(p.reimbursement_status || p.status)}</span></td>
       </tr>
     `,
       )

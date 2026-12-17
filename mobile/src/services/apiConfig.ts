@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const STORAGE_KEYS = {
   TOKEN: '@ahtri_auth_token',
+  REFRESH_TOKEN: '@ahtri_refresh_token',
   USER: '@ahtri_auth_user',
   SERVER_URL: '@ahtri_custom_server_url',
 };
@@ -11,6 +12,36 @@ export const DEFAULT_API_URL = process.env.EXPO_PUBLIC_API_URL || 'https://ahtri
 export const PRESET_SERVER_URLS = [
   { label: 'Production Render Server', url: DEFAULT_API_URL, desc: 'Live enterprise cloud API' },
 ];
+
+let refreshInFlightPromise: Promise<string | null> | null = null;
+
+function hasAuthorizationHeader(headers?: HeadersInit): boolean {
+  if (!headers) return false;
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+    return Boolean(headers.get('Authorization') || headers.get('authorization'));
+  }
+  if (Array.isArray(headers)) {
+    return headers.some(([k, v]) => k.toLowerCase() === 'authorization' && Boolean(v));
+  }
+  const rec = headers as Record<string, string>;
+  return Boolean(rec.Authorization || rec.authorization);
+}
+
+function withUpdatedBearerToken(headers: HeadersInit | undefined, token: string): HeadersInit {
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+    const next = new Headers(headers);
+    next.set('Authorization', `Bearer ${token}`);
+    return next;
+  }
+  if (Array.isArray(headers)) {
+    const filtered = headers.filter(([k]) => k.toLowerCase() !== 'authorization');
+    return [...filtered, ['Authorization', `Bearer ${token}`]];
+  }
+  const rec: Record<string, string> = { ...((headers as Record<string, string>) || {}) };
+  delete rec.authorization;
+  rec.Authorization = `Bearer ${token}`;
+  return rec;
+}
 
 export const ApiConfig = {
   async getBaseUrl(): Promise<string> {
@@ -29,7 +60,6 @@ export const ApiConfig = {
   },
 
   async setBaseUrl(_url: string): Promise<void> {
-    
     await AsyncStorage.setItem(STORAGE_KEYS.SERVER_URL, DEFAULT_API_URL);
   },
 
@@ -40,7 +70,6 @@ export const ApiConfig = {
 
   async getToken(): Promise<string | null> {
     try {
-      
       await AsyncStorage.removeItem(STORAGE_KEYS.SERVER_URL);
       return await AsyncStorage.getItem(STORAGE_KEYS.TOKEN);
     } catch {
@@ -52,8 +81,21 @@ export const ApiConfig = {
     await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, token);
   },
 
+  async getRefreshToken(): Promise<string | null> {
+    try {
+      return await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
+    } catch {
+      return null;
+    }
+  },
+
+  async setRefreshToken(refreshToken: string): Promise<void> {
+    await AsyncStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, refreshToken);
+  },
+
   async clearSession(): Promise<void> {
     await AsyncStorage.removeItem(STORAGE_KEYS.TOKEN);
+    await AsyncStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
     await AsyncStorage.removeItem(STORAGE_KEYS.USER);
     await AsyncStorage.removeItem(STORAGE_KEYS.SERVER_URL);
   },
@@ -90,7 +132,62 @@ export const ApiConfig = {
     return headers;
   },
 
-  
+  async refreshSession(): Promise<string | null> {
+    if (refreshInFlightPromise) {
+      return refreshInFlightPromise;
+    }
+
+    refreshInFlightPromise = (async () => {
+      try {
+        const refreshToken = await this.getRefreshToken();
+        if (!refreshToken) return null;
+
+        const baseUrl = await this.getBaseUrl();
+        const res = await fetch(`${baseUrl}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken }),
+        });
+
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 403) {
+            await this.clearSession();
+            await AsyncStorage.removeItem('@ahtri_mobile_session').catch(() => {});
+          }
+          return null;
+        }
+
+        const data = await res.json();
+        if (!data?.access_token) return null;
+
+        await this.setToken(data.access_token);
+        if (data.refresh_token) {
+          await this.setRefreshToken(data.refresh_token);
+        }
+
+        const existingUser = await this.getUser();
+        if (existingUser) {
+          const updatedUser = {
+            ...existingUser,
+            ...(data.user || {}),
+            token: data.access_token,
+            ...(data.refresh_token ? { refresh_token: data.refresh_token } : {}),
+          };
+          await this.setUser(updatedUser);
+          await AsyncStorage.setItem('@ahtri_mobile_session', JSON.stringify(updatedUser)).catch(() => {});
+        }
+
+        return String(data.access_token);
+      } catch {
+        return null;
+      } finally {
+        refreshInFlightPromise = null;
+      }
+    })();
+
+    return refreshInFlightPromise;
+  },
+
   warmupServer(): void {
     const baseUrl = DEFAULT_API_URL;
     try {
@@ -108,7 +205,6 @@ export const ApiConfig = {
     }
   },
 
-  
   async fetchWithRetry(
     url: string,
     options: RequestInit = {},
@@ -116,18 +212,39 @@ export const ApiConfig = {
     timeoutMs = 15000
   ): Promise<Response> {
     let lastError: any = null;
+    let activeOptions: RequestInit = options;
+    let attemptedRefresh = false;
+
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
       try {
         const response = await fetch(url, {
-          ...options,
+          ...activeOptions,
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
 
-        
+        if (
+          response.status === 401 &&
+          !attemptedRefresh &&
+          hasAuthorizationHeader(activeOptions.headers) &&
+          !url.includes('/auth/login') &&
+          !url.includes('/auth/refresh')
+        ) {
+          attemptedRefresh = true;
+          const newToken = await this.refreshSession();
+          if (newToken) {
+            activeOptions = {
+              ...activeOptions,
+              headers: withUpdatedBearerToken(activeOptions.headers, newToken),
+            };
+            attempt--;
+            continue;
+          }
+        }
+
         if ([502, 503, 504].includes(response.status) && attempt < maxRetries) {
           await new Promise((resolve) => setTimeout(resolve, 2000));
           continue;
@@ -138,7 +255,6 @@ export const ApiConfig = {
         clearTimeout(timeoutId);
         lastError = err;
         if (attempt < maxRetries) {
-          
           await new Promise((resolve) => setTimeout(resolve, 2000));
         }
       }
@@ -151,7 +267,6 @@ export const ApiConfig = {
     const start = Date.now();
 
     try {
-      
       const res = await this.fetchWithRetry(
         `${baseUrl}/health`,
         {

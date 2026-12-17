@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { escapeHtml } from '../utils/htmlSanitizer';
 import L from 'leaflet';
 import {
   MapPin,
@@ -722,13 +723,13 @@ export const RouteBatchMapModal: React.FC<RouteBatchMapModalProps> = ({
 
       marker.bindPopup(`
         <div style="font-family: inherit; font-size: 12px; line-height: 1.4; min-width: 175px;">
-          <div style="font-size: 10px; font-weight: 800; color: ${bgColor}; text-transform: uppercase;">
-            ${roleLabel}
+          <div style="font-size: 10px; font-weight: 800; color: ${escapeHtml(bgColor)}; text-transform: uppercase;">
+            ${escapeHtml(roleLabel)}
           </div>
           <div style="font-size: 13px; font-weight: 800; color: #0F172A; margin-top: 2px;">
-            ${wp.name}
+            ${escapeHtml(wp.name)}
           </div>
-          ${wp.address ? `<div style="font-size: 11px; color: #64748B; margin-top: 2px;">${wp.address}</div>` : ''}
+          ${wp.address ? `<div style="font-size: 11px; color: #64748B; margin-top: 2px;">${escapeHtml(wp.address)}</div>` : ''}
           <div style="font-size: 10px; color: #2563EB; font-weight: 700; margin-top: 4px;">
             📍 ${wp.lat.toFixed(5)}, ${wp.lng.toFixed(5)}
           </div>

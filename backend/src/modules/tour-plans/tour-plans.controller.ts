@@ -150,8 +150,8 @@ export class TourPlansController {
   }
 
   @Get(':id')
-  async getTourPlanById(@Param('id') id: string) {
-    return this.tourPlansService.getTourPlanById(id);
+  async getTourPlanById(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.tourPlansService.getTourPlanById(id, user);
   }
 
   @Patch(':id/status')

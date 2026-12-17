@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { escapeHtml, sanitizeCsvCell } from '../utils/htmlSanitizer';
 import {
   FileText,
   Download,
@@ -566,32 +567,32 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ lang = 'en' }) => {
     if (selectedReport === 'visits') {
       headers = ['ID', 'Date', 'Time', 'Field MR', 'Doctor Name', 'Clinic', 'Territory', 'Distance (m)', 'Geofence Status', 'Duration (mins)', 'Order Value (INR)', 'Products'];
       rows = (target as VisitRecord[]).map((r) => [
-        `"${r.id}"`, `"${formatDateDDMMYYYY(r.date)}"`, `"${r.time}"`, `"${r.mr_name}"`, `"${r.doctor_name}"`, `"${r.clinic}"`, `"${r.territory}"`,
-        r.distance_m, `"${r.geofence_status}"`, r.duration_mins, r.order_amount, `"${r.products_detailed}"`,
+        sanitizeCsvCell(r.id), sanitizeCsvCell(formatDateDDMMYYYY(r.date)), sanitizeCsvCell(r.time), sanitizeCsvCell(r.mr_name), sanitizeCsvCell(r.doctor_name), sanitizeCsvCell(r.clinic), sanitizeCsvCell(r.territory),
+        r.distance_m, sanitizeCsvCell(r.geofence_status), r.duration_mins, r.order_amount, sanitizeCsvCell(r.products_detailed),
       ]);
     } else if (selectedReport === 'attendance') {
       headers = ['Attendance ID', 'Date', 'Employee (MR)', 'Headquarter', 'Check-In', 'Check-Out', 'Working Hours', 'Status', 'Late Mins', 'Device Integrity'];
       rows = (target as AttendanceRecord[]).map((r) => [
-        `"${r.id}"`, `"${formatDateDDMMYYYY(r.date)}"`, `"${r.mr_name}"`, `"${r.hq_name}"`, `"${r.check_in_time}"`, `"${r.check_out_time}"`,
-        r.working_hours, `"${r.status}"`, r.late_minutes, `"${r.device_integrity_status}"`,
+        sanitizeCsvCell(r.id), sanitizeCsvCell(formatDateDDMMYYYY(r.date)), sanitizeCsvCell(r.mr_name), sanitizeCsvCell(r.hq_name), sanitizeCsvCell(r.check_in_time), sanitizeCsvCell(r.check_out_time),
+        r.working_hours, sanitizeCsvCell(r.status), r.late_minutes, sanitizeCsvCell(r.device_integrity_status),
       ]);
     } else if (selectedReport === 'tasks') {
       headers = ['Task ID', 'Date', 'Time', 'Task Title', 'Assigned MR', 'Target Location', 'Headquarter', 'Perimeter Distance (m)', 'Geofence Compliance', 'Task Status'];
       rows = (target as TaskRecord[]).map((r) => [
-        `"${r.id}"`, `"${formatDateDDMMYYYY(r.date)}"`, `"${r.time}"`, `"${r.title}"`, `"${r.mr_name}"`, `"${r.target_location}"`, `"${r.hq_name}"`,
-        r.distance_m, `"${r.geofence_status}"`, `"${r.status}"`,
+        sanitizeCsvCell(r.id), sanitizeCsvCell(formatDateDDMMYYYY(r.date)), sanitizeCsvCell(r.time), sanitizeCsvCell(r.title), sanitizeCsvCell(r.mr_name), sanitizeCsvCell(r.target_location), sanitizeCsvCell(r.hq_name),
+        r.distance_m, sanitizeCsvCell(r.geofence_status), sanitizeCsvCell(r.status),
       ]);
     } else if (selectedReport === 'dcr') {
       headers = ['DCR Ref', 'Date', 'Field Representative', 'Headquarter', 'Doctor Calls', 'Chemist Calls', 'Total Calls', 'Orders Amount (INR)', 'Products Focused', 'Status'];
       rows = (target as DcrRecord[]).map((r) => [
-        `"${r.id}"`, `"${formatDateDDMMYYYY(r.date)}"`, `"${r.mr_name}"`, `"${r.hq_name}"`, r.doctor_calls_count, r.chemist_calls_count,
-        r.total_calls_count, r.order_amount, `"${r.products_detailed}"`, `"${r.status}"`,
+        sanitizeCsvCell(r.id), sanitizeCsvCell(formatDateDDMMYYYY(r.date)), sanitizeCsvCell(r.mr_name), sanitizeCsvCell(r.hq_name), r.doctor_calls_count, r.chemist_calls_count,
+        r.total_calls_count, r.order_amount, sanitizeCsvCell(r.products_detailed), sanitizeCsvCell(r.status),
       ]);
     } else {
       headers = ['Claim ID', 'Travel Date', 'Employee (MR)', 'Headquarter', 'Expense Category', 'Distance (km)', 'Claim Amount (INR)', 'Approved Amount (INR)', 'Status', 'Route & Remarks'];
       rows = (target as ExpenseRecord[]).map((r) => [
-        `"${r.id}"`, `"${formatDateDDMMYYYY(r.date)}"`, `"${r.mr_name}"`, `"${r.hq_name}"`, `"${r.category}"`, r.distance_km,
-        r.amount, r.approved_amount, `"${r.status}"`, `"${r.route} - ${r.remarks}"`,
+        sanitizeCsvCell(r.id), sanitizeCsvCell(formatDateDDMMYYYY(r.date)), sanitizeCsvCell(r.mr_name), sanitizeCsvCell(r.hq_name), sanitizeCsvCell(r.category), r.distance_km,
+        r.amount, r.approved_amount, sanitizeCsvCell(r.status), sanitizeCsvCell(`${r.route} - ${r.remarks}`),
       ]);
     }
 
@@ -659,15 +660,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ lang = 'en' }) => {
       `;
       tableRowsHtml = (target as VisitRecord[]).map((r) => `
         <tr>
-          <td><strong>${r.id}</strong></td>
-          <td>${formatDateDDMMYYYY(r.date)} ${r.time}</td>
-          <td>${r.mr_name}</td>
-          <td><strong>${r.doctor_name}</strong><br/><span style="color:#64748b;font-size:10px;">${r.clinic}</span></td>
-          <td>${r.territory}</td>
-          <td>${r.distance_m}m</td>
+          <td><strong>${escapeHtml(r.id)}</strong></td>
+          <td>${escapeHtml(formatDateDDMMYYYY(r.date))} ${escapeHtml(r.time)}</td>
+          <td>${escapeHtml(r.mr_name)}</td>
+          <td><strong>${escapeHtml(r.doctor_name)}</strong><br/><span style="color:#64748b;font-size:10px;">${escapeHtml(r.clinic)}</span></td>
+          <td>${escapeHtml(r.territory)}</td>
+          <td>${escapeHtml(r.distance_m)}m</td>
           <td class="${r.geofence_status === 'VERIFIED_ON_SITE' ? 'badge-ok' : 'badge-err'}">${r.geofence_status === 'VERIFIED_ON_SITE' ? 'VERIFIED (≤50m)' : 'OUTSIDE (>50m)'}</td>
-          <td>${r.duration_mins} mins</td>
-          <td><strong>₹${(r.order_amount || 0).toLocaleString()}</strong></td>
+          <td>${escapeHtml(r.duration_mins)} mins</td>
+          <td><strong>₹${(Number(r.order_amount) || 0).toLocaleString()}</strong></td>
         </tr>
       `).join('');
     } else if (selectedReport === 'attendance') {
@@ -684,15 +685,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ lang = 'en' }) => {
       `;
       tableRowsHtml = (target as AttendanceRecord[]).map((r) => `
         <tr>
-          <td><strong>${r.id}</strong></td>
-          <td>${formatDateDDMMYYYY(r.date)}</td>
-          <td>${r.mr_name}</td>
-          <td>${r.hq_name}</td>
-          <td>${r.check_in_time}</td>
-          <td>${r.check_out_time}</td>
-          <td><strong>${r.working_hours} hrs</strong></td>
-          <td class="${r.status === 'PRESENT' ? 'badge-ok' : 'badge-warn'}">${r.status}</td>
-          <td>${r.device_integrity_status}</td>
+          <td><strong>${escapeHtml(r.id)}</strong></td>
+          <td>${escapeHtml(formatDateDDMMYYYY(r.date))}</td>
+          <td>${escapeHtml(r.mr_name)}</td>
+          <td>${escapeHtml(r.hq_name)}</td>
+          <td>${escapeHtml(r.check_in_time)}</td>
+          <td>${escapeHtml(r.check_out_time)}</td>
+          <td><strong>${escapeHtml(r.working_hours)} hrs</strong></td>
+          <td class="${r.status === 'PRESENT' ? 'badge-ok' : 'badge-warn'}">${escapeHtml(r.status)}</td>
+          <td>${escapeHtml(r.device_integrity_status)}</td>
         </tr>
       `).join('');
     } else if (selectedReport === 'tasks') {
@@ -708,14 +709,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ lang = 'en' }) => {
       `;
       tableRowsHtml = (target as TaskRecord[]).map((r) => `
         <tr>
-          <td><strong>${r.id}</strong></td>
-          <td>${formatDateDDMMYYYY(r.date)} ${r.time}</td>
-          <td>${r.mr_name}</td>
-          <td><strong>${r.target_location}</strong><br/><span style="color:#64748b;font-size:10px;">${r.title}</span></td>
-          <td>${r.hq_name}</td>
-          <td>${r.distance_m}m</td>
+          <td><strong>${escapeHtml(r.id)}</strong></td>
+          <td>${escapeHtml(formatDateDDMMYYYY(r.date))} ${escapeHtml(r.time)}</td>
+          <td>${escapeHtml(r.mr_name)}</td>
+          <td><strong>${escapeHtml(r.target_location)}</strong><br/><span style="color:#64748b;font-size:10px;">${escapeHtml(r.title)}</span></td>
+          <td>${escapeHtml(r.hq_name)}</td>
+          <td>${escapeHtml(r.distance_m)}m</td>
           <td class="${r.geofence_status === 'VERIFIED_ON_SITE' ? 'badge-ok' : 'badge-err'}">${r.geofence_status === 'VERIFIED_ON_SITE' ? 'VERIFIED (≤50m)' : 'FLAGGED (>50m)'}</td>
-          <td><span class="badge-ok">${r.status}</span></td>
+          <td><span class="badge-ok">${escapeHtml(r.status)}</span></td>
         </tr>
       `).join('');
     } else if (selectedReport === 'dcr') {
@@ -732,15 +733,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ lang = 'en' }) => {
       `;
       tableRowsHtml = (target as DcrRecord[]).map((r) => `
         <tr>
-          <td><strong>${r.id}</strong></td>
-          <td>${formatDateDDMMYYYY(r.date)}</td>
-          <td>${r.mr_name}</td>
-          <td>${r.hq_name}</td>
-          <td>${r.doctor_calls_count}</td>
-          <td>${r.chemist_calls_count}</td>
-          <td><strong>${r.total_calls_count}</strong></td>
-          <td><strong>₹${(r.order_amount || 0).toLocaleString()}</strong></td>
-          <td><span class="badge-ok">${r.status}</span></td>
+          <td><strong>${escapeHtml(r.id)}</strong></td>
+          <td>${escapeHtml(formatDateDDMMYYYY(r.date))}</td>
+          <td>${escapeHtml(r.mr_name)}</td>
+          <td>${escapeHtml(r.hq_name)}</td>
+          <td>${escapeHtml(r.doctor_calls_count)}</td>
+          <td>${escapeHtml(r.chemist_calls_count)}</td>
+          <td><strong>${escapeHtml(r.total_calls_count)}</strong></td>
+          <td><strong>₹${(Number(r.order_amount) || 0).toLocaleString()}</strong></td>
+          <td><span class="badge-ok">${escapeHtml(r.status)}</span></td>
         </tr>
       `).join('');
     } else {
@@ -757,15 +758,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ lang = 'en' }) => {
       `;
       tableRowsHtml = (target as ExpenseRecord[]).map((r) => `
         <tr>
-          <td><strong>${r.id}</strong></td>
-          <td>${formatDateDDMMYYYY(r.date)}</td>
-          <td>${r.mr_name}</td>
-          <td>${r.hq_name}</td>
-          <td>${r.category}</td>
-          <td>${r.distance_km} km</td>
-          <td>₹${(r.amount || 0).toLocaleString()}</td>
-          <td><strong style="color:#0F8B5A;">₹${(r.approved_amount || 0).toLocaleString()}</strong></td>
-          <td class="${r.status === 'APPROVED' ? 'badge-ok' : r.status === 'REJECTED' ? 'badge-err' : 'badge-warn'}">${r.status}</td>
+          <td><strong>${escapeHtml(r.id)}</strong></td>
+          <td>${escapeHtml(formatDateDDMMYYYY(r.date))}</td>
+          <td>${escapeHtml(r.mr_name)}</td>
+          <td>${escapeHtml(r.hq_name)}</td>
+          <td>${escapeHtml(r.category)}</td>
+          <td>${escapeHtml(r.distance_km)} km</td>
+          <td>₹${(Number(r.amount) || 0).toLocaleString()}</td>
+          <td><strong style="color:#0F8B5A;">₹${(Number(r.approved_amount) || 0).toLocaleString()}</strong></td>
+          <td class="${r.status === 'APPROVED' ? 'badge-ok' : r.status === 'REJECTED' ? 'badge-err' : 'badge-warn'}">${escapeHtml(r.status)}</td>
         </tr>
       `).join('');
     }
@@ -775,7 +776,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ lang = 'en' }) => {
       <html>
       <head>
         <meta charset="utf-8">
-        <title>AHTRI BIOTECH - ${categoryTitle}</title>
+        <title>AHTRI BIOTECH - ${escapeHtml(categoryTitle)}</title>
         <style>
           @page { size: A4 landscape; margin: 12mm 15mm; }
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #0F172A; margin: 0; padding: 20px; background: #FFFFFF; }
@@ -810,12 +811,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ lang = 'en' }) => {
           <div>
             <div class="logo-title">AHTRI BIOTECH PVT. LTD.</div>
             <div class="logo-sub">Field Force Automation • Operational Compliance &amp; Executive Audit</div>
-            <div class="report-tag">${categoryTitle.toUpperCase()}</div>
+            <div class="report-tag">${escapeHtml(categoryTitle.toUpperCase())}</div>
           </div>
           <div class="meta-box">
-            <div>Generated: <strong>${formatDateTimeDDMMYYYY(new Date())}</strong></div>
-            <div>Territory Scope: <strong>${filterTerritory === 'ALL' ? 'All Territories' : filterTerritory}</strong></div>
-            <div>Representative: <strong>${filterMr === 'ALL' ? 'All MRs' : filterMr}</strong></div>
+            <div>Generated: <strong>${escapeHtml(formatDateTimeDDMMYYYY(new Date()))}</strong></div>
+            <div>Territory Scope: <strong>${escapeHtml(filterTerritory === 'ALL' ? 'All Territories' : filterTerritory)}</strong></div>
+            <div>Representative: <strong>${escapeHtml(filterMr === 'ALL' ? 'All MRs' : filterMr)}</strong></div>
             <div>Records Included: <strong>${target.length} records</strong></div>
           </div>
         </div>
@@ -825,9 +826,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ lang = 'en' }) => {
             .map(
               (m) => `
             <div class="kpi-card">
-              <div class="kpi-label">${m.label}</div>
-              <div class="kpi-val" style="color: ${m.color};">${m.val}</div>
-              <div class="kpi-sub">${m.sub}</div>
+              <div class="kpi-label">${escapeHtml(m.label)}</div>
+              <div class="kpi-val" style="color: ${escapeHtml(m.color)};">${escapeHtml(m.val)}</div>
+              <div class="kpi-sub">${escapeHtml(m.sub)}</div>
             </div>
           `
             )

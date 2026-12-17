@@ -329,8 +329,8 @@ export class InventoryController {
   }
 
   @Get('stockage/requests/:id')
-  async getStockageRequestById(@Param('id') id: string) {
-    return this.inventoryService.getStockageRequestById(id);
+  async getStockageRequestById(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.inventoryService.getStockageRequestById(id, user);
   }
 
   @Post('stockage/requests/:id/review')

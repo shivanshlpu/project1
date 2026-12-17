@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Head, Res, HttpStatus, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Post, Body, Head, Res, HttpStatus, UseGuards } from '@nestjs/common';
 import { Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -77,6 +77,24 @@ function savePersistedVersion(data: AppVersionData): void {
 
 let currentAppVersion: AppVersionData = loadPersistedVersion();
 
+function isTrustedApkDownloadUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'github.com') {
+      return parsed.pathname.startsWith('/shivanshlpu/project1/releases/');
+    }
+    return (
+      host === 'objects.githubusercontent.com' ||
+      host === 'release-assets.githubusercontent.com' ||
+      host === 'ahtri-backend.onrender.com'
+    );
+  } catch {
+    return false;
+  }
+}
+
 @Controller()
 export class AppController {
   constructor(private readonly supabase: SupabaseService) {}
@@ -118,14 +136,12 @@ export class AppController {
   updateAppVersion(@Body() body: Partial<AppVersionData>) {
     if (body.downloadUrl && body.downloadUrl.trim()) {
       const trimmedUrl = body.downloadUrl.trim();
-      try {
-        const parsed = new URL(trimmedUrl);
-        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-          currentAppVersion.downloadUrl = trimmedUrl;
-        }
-      } catch {
-        
+      if (!isTrustedApkDownloadUrl(trimmedUrl)) {
+        throw new BadRequestException(
+          'Untrusted APK download URL rejected. Must use HTTPS from the official release origin.',
+        );
       }
+      currentAppVersion.downloadUrl = trimmedUrl;
     }
 
     if (body.latestVersion && body.latestVersion.trim()) {
@@ -173,8 +189,8 @@ export class AppController {
     'app/download',
   ])
   downloadLatestApk(@Res() res: Response) {
-    if (!currentAppVersion.downloadUrl) {
-      return res.status(HttpStatus.NOT_FOUND).json({ error: 'No APK download URL configured.' });
+    if (!currentAppVersion.downloadUrl || !isTrustedApkDownloadUrl(currentAppVersion.downloadUrl)) {
+      return res.status(HttpStatus.NOT_FOUND).json({ error: 'No trusted APK download URL configured.' });
     }
     
     return res.redirect(HttpStatus.FOUND, currentAppVersion.downloadUrl);

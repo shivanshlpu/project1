@@ -168,7 +168,7 @@ export class TasksService {
   }
 
   async createTask(dto: CreateTaskDto, createdBy: string) {
-    let mr = this.db.users.find(
+    const mr = this.db.users.find(
       (u) =>
         (u.id === dto.assigned_mr_id ||
           u.name.toLowerCase() === (dto.assigned_mr_id || '').toLowerCase()) &&
@@ -176,9 +176,8 @@ export class TasksService {
         !u.deleted_at,
     );
     if (!mr) {
-      mr = this.db.users.find((u) => u.role === 'MR' && !u.deleted_at);
+      throw new NotFoundException(`Assigned active MR '${dto.assigned_mr_id}' not found`);
     }
-    if (!mr) throw new NotFoundException(`No active Field MR found in system`);
 
     const mrHq = mr ? this.db.findHeadquarter(mr.hq_id || mr.hq_name || '') : undefined;
     const taskHq = mrHq || (dto.hq_id ? this.db.findHeadquarter(dto.hq_id) : undefined);
@@ -253,10 +252,14 @@ export class TasksService {
       });
   }
 
-  async getTaskById(id: string) {
+  async getTaskById(id: string, user?: any) {
     this.checkAndSuspendOverdueTasks();
     const task = this.db.tasks.find((t) => t.id === id && !t.deleted_at);
     if (!task) throw new NotFoundException('Task not found');
+    const isAdmin = user && ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(user.role);
+    if (user && !isAdmin && task.assigned_mr_id !== user.id) {
+      throw new ForbiddenException('Access denied: You can only view tasks assigned to your account.');
+    }
     const mr = this.db.users.find((u) => u.id === task.assigned_mr_id);
     const hq = mr ? this.db.findHeadquarter(mr.hq_id || mr.hq_name || '') : undefined;
     task.hq_id = mr?.hq_id || hq?.id || task.hq_id;
@@ -264,6 +267,10 @@ export class TasksService {
     const assignments = this.db.taskAssignments.filter((ta) => ta.task_id === id);
     const verifications = this.db.locationVerifications.filter((lv) => lv.task_id === id);
     const photos = this.db.verificationPhotos.filter((vp) => vp.task_id === id);
+    if (user && !isAdmin) {
+      const { duration_seconds: _omitDuration, ...sanitized } = task;
+      return { ...sanitized, assignments, verifications, photos };
+    }
     return { ...task, assignments, verifications, photos };
   }
 
@@ -327,9 +334,10 @@ export class TasksService {
     const baseRadius = Math.max(task.geofence_radius_m || 50, 100);
     const effectiveRadius = baseRadius + Math.min(dto.gps_accuracy_m || 10, 120);
 
-    const hasProof = !!dto.photo_key || !!dto.visit_photo || !!dto.on_site_override;
-    const accuracyLimit = hasProof ? 250 : process.env.NODE_ENV === 'test' ? 50 : 150;
-    const distanceLimit = hasProof ? Math.max(effectiveRadius, 350) : effectiveRadius;
+    const hasPhotoProof = !!dto.photo_key || !!dto.visit_photo;
+    const allowOverride = !!dto.on_site_override && process.env.NODE_ENV !== 'test';
+    const accuracyLimit = hasPhotoProof ? 200 : process.env.NODE_ENV === 'test' ? 50 : 150;
+    const distanceLimit = hasPhotoProof || allowOverride ? Math.max(effectiveRadius, 350) : effectiveRadius;
 
     const isDistanceVerified = distance_m <= distanceLimit;
     const isGpsAccurate = (dto.gps_accuracy_m || 10) <= accuracyLimit;
@@ -425,6 +433,19 @@ export class TasksService {
     }
     if (dto.developer_mode) {
       throw new BadRequestException('Developer Mode is enabled on this device.');
+    }
+
+    if (!isManagerOrAdmin && task.status === 'ASSIGNED') {
+      const dist = distanceMeters(dto.latitude, dto.longitude, task.latitude, task.longitude);
+      const baseRadius = Math.max(task.geofence_radius_m || 50, 100);
+      const effectiveRadius = baseRadius + Math.min(dto.gps_accuracy_m || 10, 120);
+      const hasSkipProof = !!dto.visit_photo || !!dto.photo_key;
+      const limit = hasSkipProof ? Math.max(effectiveRadius, 350) : effectiveRadius;
+      if (dist > limit || (dto.gps_accuracy_m || 10) > (hasSkipProof ? 200 : 150)) {
+        throw new BadRequestException(
+          'Task must be started on-site within the geofence (or include valid on-site photo proof within range) before skipping order entry.',
+        );
+      }
     }
 
     // Save verification photo if provided (§3)
@@ -605,19 +626,6 @@ export class TasksService {
       if (dto.latitude === undefined || dto.latitude === null || dto.longitude === undefined || dto.longitude === null) {
         throw new BadRequestException('Real-time GPS coordinates are required to verify physical presence for task completion.');
       }
-      const dist = distanceMeters(dto.latitude, dto.longitude, task.latitude, task.longitude);
-      const baseRadius = task.geofence_radius_m || 50;
-      const allowedRadius = baseRadius + Math.min(dto.gps_accuracy_m || 10, 100);
-      if (dist > allowedRadius) {
-        throw new BadRequestException(
-          `Geofence verification failed. You are ${Math.round(dist)}m away from ${task.location_name || 'assigned location'} (permitted radius: <= ${Math.round(allowedRadius)}m). Physical presence within the geofence is required to complete this task.`,
-        );
-      }
-      if ((dto.gps_accuracy_m || 10) > 150) {
-        throw new BadRequestException(
-          `GPS accuracy insufficient (${dto.gps_accuracy_m}m). Must be <= 150m to verify on-site presence.`,
-        );
-      }
     }
 
     const lat = dto.latitude !== undefined && dto.latitude !== null ? dto.latitude : task.latitude;
@@ -625,8 +633,31 @@ export class TasksService {
     const distance_m = distanceMeters(lat, lng, task.latitude, task.longitude);
     const maxRadius = task.geofence_radius_m || 50;
 
-    const isDistanceVerified = distance_m <= maxRadius + Math.min(dto.gps_accuracy_m || 10, 100) || !!task.started_at;
-    const isGpsAccurate = (dto.gps_accuracy_m || 10) <= 150;
+    // Save verification photo if provided (§3)
+    const cleanCompVisitPhoto = validateAndSanitizePhoto(dto.visit_photo, 'visit_photo');
+    const cleanCompPhotoKey = validateAndSanitizePhoto(dto.photo_key, 'photo_key');
+    const hasPhotoProof =
+      !!cleanCompVisitPhoto ||
+      !!cleanCompPhotoKey ||
+      !!task.visit_photo ||
+      !!task.verification_photo_key;
+
+    const withinGeofence = distance_m <= maxRadius + Math.min(dto.gps_accuracy_m || 10, 100);
+    const isStartedInProgress = task.status === 'IN_PROGRESS' && !!task.started_at;
+    const isDistanceVerified = withinGeofence || (isStartedInProgress && hasPhotoProof);
+    const maxAllowedAccuracy = hasPhotoProof ? 200 : 150;
+    const isGpsAccurate = (dto.gps_accuracy_m || 10) <= maxAllowedAccuracy;
+
+    if (!isManagerOrAdmin && !isGpsAccurate) {
+      throw new BadRequestException(
+        `GPS accuracy insufficient (${dto.gps_accuracy_m}m). Must be <= ${maxAllowedAccuracy}m to verify on-site presence.`,
+      );
+    }
+    if (!isManagerOrAdmin && !isDistanceVerified) {
+      throw new BadRequestException(
+        `Geofence verification failed (${Math.round(distance_m)}m away). Start task on-site and capture clinic verification photo or stay within geofence to complete.`,
+      );
+    }
     const verified = isDistanceVerified && isGpsAccurate;
 
     const verificationRecord: LocationVerification = {
@@ -643,9 +674,6 @@ export class TasksService {
     };
     this.db.locationVerifications.push(verificationRecord);
 
-    // Save verification photo if provided (§3)
-    const cleanCompVisitPhoto = validateAndSanitizePhoto(dto.visit_photo, 'visit_photo');
-    const cleanCompPhotoKey = validateAndSanitizePhoto(dto.photo_key, 'photo_key');
     const photoData = cleanCompVisitPhoto || (cleanCompPhotoKey && (cleanCompPhotoKey.startsWith('data:') || cleanCompPhotoKey.startsWith('http')) ? cleanCompPhotoKey : undefined);
     if (photoData || cleanCompPhotoKey) {
       const photoRecord: VerificationPhoto = {
@@ -733,13 +761,22 @@ export class TasksService {
   }
 
 
-  async getRecentCompletions(limit = 10) {
+  async getRecentCompletions(limit = 10, user?: any) {
+    const isAdmin = user && ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(user.role);
     return this.db.tasks
       .filter((t) => !t.deleted_at && t.status === 'COMPLETED')
+      .filter((t) => (user && !isAdmin ? t.assigned_mr_id === user.id : true))
       .sort((a, b) => (b.completed_at || '').localeCompare(a.completed_at || ''))
       .slice(0, limit)
       .map((t) => {
         const mr = this.db.users.find((u) => u.id === t.assigned_mr_id);
+        if (user && !isAdmin) {
+          const { duration_seconds: _omitDuration, ...sanitized } = t;
+          return {
+            ...sanitized,
+            assigned_mr_name: mr ? mr.name : 'Representative',
+          };
+        }
         return {
           ...t,
           assigned_mr_name: mr ? mr.name : 'Representative',
@@ -764,7 +801,7 @@ export class TasksService {
 
     if (dto.assigned_mr_id && dto.assigned_mr_id !== task.assigned_mr_id) {
       task.assigned_mr_id = dto.assigned_mr_id;
-      const mr = this.db.users.find((u) => u.id === dto.assigned_mr_id);
+      const mr = this.db.users.find((u) => u.id === dto.assigned_mr_id && !u.deleted_at);
       task.assigned_mr_name = mr ? mr.name : dto.assigned_mr_name || task.assigned_mr_name;
       this.db.taskAssignments.push({
         id: `ta-${uuidv4().substring(0, 8)}`,
@@ -772,6 +809,14 @@ export class TasksService {
         mr_id: dto.assigned_mr_id,
         assigned_at: new Date().toISOString(),
       });
+      if (mr) {
+        this.notificationsService.sendPushNotification(
+          mr.id,
+          '📋 New Task Assigned',
+          `New visit: ${task.location_name || task.title} scheduled at ${task.time || 'Today'}`,
+          { taskId: task.id, type: 'TASK_ASSIGNED' },
+        );
+      }
     } else if (dto.assigned_mr_name) {
       task.assigned_mr_name = dto.assigned_mr_name;
     }

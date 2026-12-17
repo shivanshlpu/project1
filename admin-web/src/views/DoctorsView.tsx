@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { escapeHtml } from '../utils/htmlSanitizer';
 import L from 'leaflet';
 import {
   Stethoscope,
@@ -222,15 +223,15 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
       const m = L.marker([doc.latitude, doc.longitude], { icon: docIcon });
       m.bindPopup(`
         <div style="font-family:sans-serif;min-width:200px;">
-          <strong style="color:#0F172A;font-size:13px;">${doc.name}</strong>
-          <p style="margin:2px 0;font-size:11px;color:#475569;">${doc.qualification} • ${doc.specialization}</p>
-          <p style="margin:2px 0;font-size:11px;color:#0F8B5A;font-weight:700;">${doc.clinic}</p>
-          <p style="margin:2px 0;font-size:11px;color:#64748B;">${doc.area_name}</p>
+          <strong style="color:#0F172A;font-size:13px;">${escapeHtml(doc.name)}</strong>
+          <p style="margin:2px 0;font-size:11px;color:#475569;">${escapeHtml(doc.qualification)} • ${escapeHtml(doc.specialization)}</p>
+          <p style="margin:2px 0;font-size:11px;color:#0F8B5A;font-weight:700;">${escapeHtml(doc.clinic)}</p>
+          <p style="margin:2px 0;font-size:11px;color:#64748B;">${escapeHtml(doc.area_name)}</p>
           <div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;">
             <span style="background:#F1F5F9;color:#334155;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:700;">
               Verified Doctor
             </span>
-            <span style="font-size:10.5px;color:#64748B;">${doc.visit_count} Calls</span>
+            <span style="font-size:10.5px;color:#64748B;">${escapeHtml(doc.visit_count)} Calls</span>
           </div>
         </div>
       `);

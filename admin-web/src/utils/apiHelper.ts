@@ -39,18 +39,16 @@ export function getApiBaseUrl(): string {
 
 export function getAuthHeaders(): Record<string, string> {
   const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
-  let user: any = {};
+  let user: any = null;
   try {
-    user = JSON.parse(localStorage.getItem('ahtri_user') || '{}');
-  } catch {}
-
-  const userId = user?.id || 'usr-admin-01';
-  const userRole = user?.role || 'SUPER_ADMIN';
+    const raw = localStorage.getItem('ahtri_user');
+    user = raw ? JSON.parse(raw) : null;
+  } catch { }
 
   return {
     'Content-Type': 'application/json',
-    'x-user-id': userId,
-    'x-user-role': userRole,
+    ...(user?.id ? { 'x-user-id': String(user.id) } : {}),
+    ...(user?.role ? { 'x-user-role': String(user.role) } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
 }
@@ -75,7 +73,7 @@ async function tryRefreshToken(baseUrl: string): Promise<string | null> {
         return d.access_token;
       }
     }
-  } catch {}
+  } catch { }
   return null;
 }
 
@@ -84,7 +82,7 @@ export async function resilientFetch(
   init?: RequestInit,
   timeoutMs = 8000
 ): Promise<Response> {
-  
+
   let cleanEndpoint = endpoint;
   if (endpoint.startsWith('http://') || endpoint.startsWith('https://')) {
     try {
@@ -108,7 +106,7 @@ export async function resilientFetch(
     },
   };
 
-  
+
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -131,13 +129,17 @@ export async function resilientFetch(
       }
     }
 
-    if (res.ok || (res.status < 500 && res.status !== 401)) {
+    if (res.ok || res.status < 500) {
       return res;
     }
-  } catch {}
+  } catch { }
 
-  
-  if (primaryBase !== RENDER_BACKEND_URL) {
+  // Never replay cross-environment or non-idempotent requests from localhost/custom server URLs to production
+  const method = (init?.method || 'GET').toUpperCase();
+  const isIdempotent = method === 'GET' || method === 'HEAD';
+  const hasExplicitOverride = Boolean(localStorage.getItem('ahtri_backend_url')?.trim());
+
+  if (!isLocalhost() && !hasExplicitOverride && isIdempotent && primaryBase !== RENDER_BACKEND_URL) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -167,7 +169,7 @@ export async function resilientFetch(
   }
 
   // 3. Fallback: try LOCAL_BACKEND_URL ONLY when running locally in dev
-  if (isLocalhost()) {
+  if (isLocalhost() && primaryBase !== LOCAL_BACKEND_URL) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 3000);
@@ -177,7 +179,7 @@ export async function resilientFetch(
       });
       clearTimeout(timer);
       return localRes;
-    } catch {}
+    } catch { }
   }
 
   throw new Error(`Failed to fetch from ${cleanEndpoint}`);
@@ -187,7 +189,6 @@ export async function fetchDeviceAuthorizationsMerged(): Promise<{ pending: any[
   const pendingMap = new Map<string, any>();
   const historyMap = new Map<string, any>();
 
-  // 1. Resilient fetch via active base URL (with automatic token refresh)
   try {
     const res = await resilientFetch('/auth/device-authorizations');
     if (res.ok) {
@@ -195,39 +196,7 @@ export async function fetchDeviceAuthorizationsMerged(): Promise<{ pending: any[
       (data.pending || []).forEach((item: any) => pendingMap.set(item.id, item));
       (data.history || []).forEach((item: any) => historyMap.set(item.id, item));
     }
-  } catch {}
-
-  const headers = getAuthHeaders();
-
-  // 2. Direct Render query fallback
-  try {
-    const renderRes = await fetch(`${RENDER_BACKEND_URL}/auth/device-authorizations`, { headers, signal: AbortSignal.timeout(6000) });
-    if (renderRes.ok) {
-      const data = await renderRes.json();
-      (data.pending || []).forEach((item: any) => {
-        if (!pendingMap.has(item.id)) pendingMap.set(item.id, item);
-      });
-      (data.history || []).forEach((item: any) => {
-        if (!historyMap.has(item.id)) historyMap.set(item.id, item);
-      });
-    }
-  } catch {}
-
-  // 3. Local backend query fallback - ONLY when running on localhost
-  if (isLocalhost()) {
-    try {
-      const localRes = await fetch(`${LOCAL_BACKEND_URL}/auth/device-authorizations`, { headers, signal: AbortSignal.timeout(2000) });
-      if (localRes.ok) {
-        const data = await localRes.json();
-        (data.pending || []).forEach((item: any) => {
-          if (!pendingMap.has(item.id)) pendingMap.set(item.id, item);
-        });
-        (data.history || []).forEach((item: any) => {
-          if (!historyMap.has(item.id)) historyMap.set(item.id, item);
-        });
-      }
-    } catch {}
-  }
+  } catch { }
 
   const pending = Array.from(pendingMap.values()).sort(
     (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
@@ -240,46 +209,20 @@ export async function fetchDeviceAuthorizationsMerged(): Promise<{ pending: any[
 }
 
 export async function approveDeviceAuthorizationDual(id: string): Promise<boolean> {
-  let ok = false;
   try {
     const res = await resilientFetch(`/auth/device-authorizations/${id}/approve`, { method: 'POST' });
-    if (res.ok) ok = true;
-  } catch {}
-
-  const headers = getAuthHeaders();
-  try {
-    const r1 = await fetch(`${RENDER_BACKEND_URL}/auth/device-authorizations/${id}/approve`, { method: 'POST', headers, signal: AbortSignal.timeout(6000) });
-    if (r1.ok) ok = true;
-  } catch {}
-
-  if (isLocalhost()) {
-    try {
-      const r2 = await fetch(`${LOCAL_BACKEND_URL}/auth/device-authorizations/${id}/approve`, { method: 'POST', headers, signal: AbortSignal.timeout(2000) });
-      if (r2.ok) ok = true;
-    } catch {}
+    return res.ok;
+  } catch {
+    return false;
   }
-  return ok;
 }
 
 export async function rejectDeviceAuthorizationDual(id: string): Promise<boolean> {
-  let ok = false;
   try {
     const res = await resilientFetch(`/auth/device-authorizations/${id}/reject`, { method: 'POST' });
-    if (res.ok) ok = true;
-  } catch {}
-
-  const headers = getAuthHeaders();
-  try {
-    const r1 = await fetch(`${RENDER_BACKEND_URL}/auth/device-authorizations/${id}/reject`, { method: 'POST', headers, signal: AbortSignal.timeout(6000) });
-    if (r1.ok) ok = true;
-  } catch {}
-
-  if (isLocalhost()) {
-    try {
-      const r2 = await fetch(`${LOCAL_BACKEND_URL}/auth/device-authorizations/${id}/reject`, { method: 'POST', headers, signal: AbortSignal.timeout(2000) });
-      if (r2.ok) ok = true;
-    } catch {}
+    return res.ok;
+  } catch {
+    return false;
   }
-  return ok;
 }
 

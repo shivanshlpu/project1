@@ -2,7 +2,7 @@
   "expo": {
     "name": "AHTRI FFA",
     "slug": "ahtri-ffa-mobile",
-    "version": "1.0.62",
+    "version": "1.0.63",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.ahtri.ffa",
-      "versionCode": 63,
+      "versionCode": 64,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0B2545"
@@ -61,16 +61,13 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow AHTRI FFA to attach photos of clinic visits and expense bills."
+          "photosPermission": "Allow AHTRI FFA to attach photos of clinic visits and expense bills.",
+          "cameraPermission": "Allow AHTRI FFA to use your camera for live attendance and visit verification photos."
         }
       ],
-      "./plugins/withReleaseSigning"
-    ],
-    "extra": {
-      "eas": {
-        "projectId": "60909a48-8c02-4b10-ba38-404119640394"
-      }
-    },
-    "owner": "shiva900"
+      "expo-notifications",
+      "./plugins/withReleaseSigning",
+      "./plugins/withFirebasePush"
+    ]
   }
 }

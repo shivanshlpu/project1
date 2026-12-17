@@ -60,7 +60,9 @@ mobile/wait_and_update_apk.js
 *.cert
 *.crt
 *.keystore
-!mobile/credentials/ahtri-release.keystore
+credentials/
+google-services.json
+**/google-services.json
 *.jks
 *.p12
 *.pfx

@@ -161,7 +161,6 @@ ALTER TABLE public.route_batches ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Service role full access on route_batches" ON public.route_batches;
 CREATE POLICY "Service role full access on route_batches" ON public.route_batches FOR ALL TO service_role USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS "Public read on route_batches" ON public.route_batches;
-CREATE POLICY "Public read on route_batches" ON public.route_batches FOR SELECT TO anon, authenticated USING (true);
 
 -- SEED THE 19 AUTHENTIC ROUTE BATCHES (Kotma 9, Shahdol 5, Ambikapur 5)
 INSERT INTO public.route_batches (id, batch_code, name, hq_id, hq_code, hq_name, mr_id, mr_name, territory_name, route_stops, areas, distance_km, standard_reimbursement_rate, status)
@@ -224,7 +223,6 @@ ALTER TABLE public.stocker_inventory ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Service role full access on stocker_inventory" ON public.stocker_inventory;
 CREATE POLICY "Service role full access on stocker_inventory" ON public.stocker_inventory FOR ALL TO service_role USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS "Public read on stocker_inventory" ON public.stocker_inventory;
-CREATE POLICY "Public read on stocker_inventory" ON public.stocker_inventory FOR SELECT TO anon, authenticated USING (true);
 
 -- 7. AUTHORITATIVE MEDICINES CATALOG (AHT-001 TO AHT-017)
 INSERT INTO public.medicines (id, name, sku, pack_size, category, unit_price, mrp, is_active)
@@ -399,7 +397,6 @@ ALTER TABLE public.route_change_requests ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Service role full access on route_change_requests" ON public.route_change_requests;
 CREATE POLICY "Service role full access on route_change_requests" ON public.route_change_requests FOR ALL TO service_role USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS "Public access on route_change_requests" ON public.route_change_requests;
-CREATE POLICY "Public access on route_change_requests" ON public.route_change_requests FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- 6. TERRITORY HUBS & WAYPOINTS MIGRATION
 ALTER TABLE public.route_batches ADD COLUMN IF NOT EXISTS route_waypoints JSONB DEFAULT '[]'::jsonb;
@@ -421,4 +418,3 @@ ALTER TABLE public.territory_hubs ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Service role full access on territory_hubs" ON public.territory_hubs;
 CREATE POLICY "Service role full access on territory_hubs" ON public.territory_hubs FOR ALL TO service_role USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS "Public access on territory_hubs" ON public.territory_hubs;
-CREATE POLICY "Public access on territory_hubs" ON public.territory_hubs FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);

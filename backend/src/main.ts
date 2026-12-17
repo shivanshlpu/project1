@@ -29,40 +29,48 @@ async function bootstrap() {
   });
 
   // Strict & Hardened CORS Configuration
-  const configuredOrigins = process.env.CORS_ORIGIN
-    ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim())
-    : [];
+  const configuredOrigins = [
+    ...(process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : []),
+    ...(process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(',') : []),
+    ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : []),
+  ]
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  const isProd = process.env.NODE_ENV === 'production';
 
   const defaultAllowedOrigins = [
-    'http://localhost:5173',
-    'http://localhost:3000',
-    'http://localhost:8081',
-    'http://localhost:4173',
-    'http://127.0.0.1:5173',
-    'http://127.0.0.1:3000',
-    'http://127.0.0.1:4173',
+    'https://project1-five-ashy-98.vercel.app',
     'https://ahtri-backend.onrender.com',
+    ...(isProd
+      ? []
+      : [
+          'http://localhost:5173',
+          'http://localhost:3000',
+          'http://localhost:8081',
+          'http://localhost:4173',
+          'http://127.0.0.1:5173',
+          'http://127.0.0.1:3000',
+          'http://127.0.0.1:4173',
+        ]),
   ];
 
   const allowedOriginsSet = new Set([...configuredOrigins, ...defaultAllowedOrigins]);
 
   const isTrustedDomain = (origin: string): boolean => {
     if (!origin) return true;
-    if (allowedOriginsSet.has(origin)) return true;
-    try {
-      const parsed = new URL(origin);
-      const host = parsed.hostname.toLowerCase();
-      // Allow localhost and local LAN IPs
-      if (host === 'localhost' || host === '127.0.0.1' || host === '10.0.2.2') return true;
-      if (host.startsWith('192.168.') || host.startsWith('10.') || host.startsWith('172.')) return true;
-      // Allow authorized production hosting platforms
-      if (host === 'vercel.app' || host.endsWith('.vercel.app')) return true;
-      if (host === 'netlify.app' || host.endsWith('.netlify.app')) return true;
-      if (host === 'onrender.com' || host.endsWith('.onrender.com')) return true;
-      if (host === 'github.io' || host.endsWith('.github.io')) return true;
-      if (host.includes('ahtri') || host.includes('project1')) return true;
-    } catch {
-      return false;
+    const normalized = origin.trim().replace(/\/+$/, '');
+    if (allowedOriginsSet.has(normalized)) return true;
+
+    if (!isProd) {
+      try {
+        const parsed = new URL(normalized);
+        const host = parsed.hostname.toLowerCase();
+        if (host === 'localhost' || host === '127.0.0.1' || host === '10.0.2.2') return true;
+        if (host.startsWith('192.168.') || host.startsWith('10.') || host.startsWith('172.')) return true;
+      } catch {
+        return false;
+      }
     }
     return false;
   };
@@ -70,7 +78,7 @@ async function bootstrap() {
   app.enableCors({
     origin: (origin, callback) => {
       if (!origin) return callback(null, true);
-      if (isTrustedDomain(origin) || process.env.NODE_ENV !== 'production' || process.env.CORS_ALLOW_ALL === 'true') {
+      if (isTrustedDomain(origin)) {
         return callback(null, true);
       }
       return callback(null, false);

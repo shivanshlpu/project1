@@ -56,7 +56,7 @@ import { NotificationService } from './services/notificationService';
 import { HeadsUpNotificationBanner } from './components/HeadsUpNotificationBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import * as Notifications from 'expo-notifications';
-import { registerBackgroundSyncAsync } from './services/backgroundNotificationTask';
+import { registerBackgroundSyncAsync, unregisterBackgroundSyncAsync } from './services/backgroundNotificationTask';
 
 const SESSION_KEY = '@ahtri_mobile_session';
 const CLEAN_SYNC_TAG = '@ahtri_mr_clean_sync_v20261026_03';
@@ -71,6 +71,7 @@ export const purgeCachedMrAppData = async () => {
     const preservedExact = new Set([
       SESSION_KEY,
       '@ahtri_auth_token',
+      '@ahtri_refresh_token',
       '@ahtri_auth_user',
       '@ahtri_device_installation_id',
       '@ahtri_custom_server_url',
@@ -119,6 +120,7 @@ interface LoggedInUser {
   device_id: string;
   device_model: string;
   token?: string;
+  refresh_token?: string;
   hq_name?: string;
   hq_code?: string;
   hq_id?: string;
@@ -163,18 +165,31 @@ export default function App() {
               clearTimeout(timer);
 
               if (checkRes && (checkRes.status === 401 || checkRes.status === 403)) {
-                // Server revoked token or user was logged out -> kick back to login screen
-                await AsyncStorage.removeItem(SESSION_KEY);
-                await AsyncStorage.removeItem('@ahtri_cached_user_session');
-                await ApiConfig.clearSession();
-                setCurrentUser(null);
-                setIsLoadingSession(false);
-                return;
+                if (user?.refresh_token) {
+                  await ApiConfig.setRefreshToken(user.refresh_token);
+                }
+                const refreshedToken = await ApiConfig.refreshSession();
+                if (refreshedToken) {
+                  user.token = refreshedToken;
+                  const latestRefresh = await ApiConfig.getRefreshToken();
+                  if (latestRefresh) user.refresh_token = latestRefresh;
+                } else {
+                  // Server revoked token or user was logged out -> kick back to login screen
+                  await AsyncStorage.removeItem(SESSION_KEY);
+                  await AsyncStorage.removeItem('@ahtri_cached_user_session');
+                  await ApiConfig.clearSession();
+                  setCurrentUser(null);
+                  setIsLoadingSession(false);
+                  return;
+                }
               }
             }
             setCurrentUser(user);
             if (user?.token) {
               await ApiConfig.setToken(user.token);
+            }
+            if (user?.refresh_token) {
+              await ApiConfig.setRefreshToken(user.refresh_token);
             }
             await ApiConfig.setUser(user);
           } catch {
@@ -323,6 +338,9 @@ export default function App() {
   const isFirstGlobalSyncRef = React.useRef<boolean>(true);
 
   useEffect(() => {
+    seenTaskIdsRef.current.clear();
+    seenNotifIdsRef.current.clear();
+    isFirstGlobalSyncRef.current = true;
     if (!currentUser?.id) return;
     const currentUserId = currentUser.id;
     let isMounted = true;
@@ -595,6 +613,9 @@ export default function App() {
       if (user.token) {
         await ApiConfig.setToken(user.token);
       }
+      if (user.refresh_token) {
+        await ApiConfig.setRefreshToken(user.refresh_token);
+      }
       await ApiConfig.setUser(user);
       await AsyncStorage.setItem(SESSION_KEY, JSON.stringify(user));
       NotificationService.registerForRemotePushNotifications(user.id).catch(() => {});
@@ -632,27 +653,48 @@ export default function App() {
     const userIdToLogout = userToLogOut?.id;
     const userIdentifier = userToLogOut?.email || userToLogOut?.phone;
     const userDeviceId = userToLogOut?.device_id;
+    const refreshTokenToRevoke = userToLogOut?.refresh_token || (await ApiConfig.getRefreshToken().catch(() => null));
+    const registeredPushToken = userIdToLogout
+      ? await AsyncStorage.getItem(`@ahtri_registered_push_token_${userIdToLogout}`).catch(() => null)
+      : null;
 
-    
     setCurrentUser(null);
+    seenTaskIdsRef.current.clear();
+    seenNotifIdsRef.current.clear();
+    isFirstGlobalSyncRef.current = true;
+    unregisterBackgroundSyncAsync().catch(() => {});
 
-    
     try {
       await AsyncStorage.removeItem(SESSION_KEY);
+      if (userIdToLogout) {
+        await AsyncStorage.removeItem(`@ahtri_registered_push_token_${userIdToLogout}`).catch(() => {});
+      }
       await AsyncStorage.setItem('@ahtri_requires_reauth_otp', 'true');
       await ApiConfig.clearSession();
       if (typeof window !== 'undefined' && (window as any).localStorage) {
         (window as any).localStorage.removeItem(SESSION_KEY);
         (window as any).localStorage.removeItem('@ahtri_auth_token');
+        (window as any).localStorage.removeItem('@ahtri_refresh_token');
         (window as any).localStorage.removeItem('@ahtri_auth_user');
       }
     } catch (err) {
       console.warn('Storage cleanup error on logout:', err);
     }
 
-    
     try {
       const baseUrl = await ApiConfig.getBaseUrl();
+      if (userToLogOut?.token) {
+        fetch(`${baseUrl}/notifications/unregister-device`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + userToLogOut.token,
+          },
+          body: JSON.stringify({
+            ...(registeredPushToken ? { fcm_token: registeredPushToken } : {}),
+          }),
+        }).catch(() => {});
+      }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 2500);
       fetch(`${baseUrl}/auth/logout`, {
@@ -662,6 +704,7 @@ export default function App() {
           ...(userToLogOut?.token ? { Authorization: 'Bearer ' + userToLogOut.token } : {}),
         },
         body: JSON.stringify({
+          refreshToken: refreshTokenToRevoke,
           userId: userIdToLogout,
           identifier: userIdentifier,
           deviceId: userDeviceId,

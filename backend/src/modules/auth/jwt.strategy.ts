@@ -4,8 +4,22 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { DatabaseService } from '../../database/database.service';
 
 const DEFAULT_DEV_SECRET = 'ahtri_jwt_super_secret_key_development_only';
-if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || process.env.JWT_SECRET === DEFAULT_DEV_SECRET)) {
-  throw new Error('[SECURITY FATAL] JWT_SECRET must be explicitly set to a strong secret in production environment! Using fallback key is strictly prohibited.');
+const KNOWN_INSECURE_SECRETS = new Set([
+  DEFAULT_DEV_SECRET,
+  'ahtri_dev_jwt_secret_please_set_in_env',
+  'your_production_jwt_secret_key_minimum_32_characters',
+  'changeme',
+  'secret',
+]);
+if (
+  process.env.NODE_ENV === 'production' &&
+  (!process.env.JWT_SECRET ||
+    KNOWN_INSECURE_SECRETS.has(process.env.JWT_SECRET.trim()) ||
+    process.env.JWT_SECRET.trim().length < 32)
+) {
+  throw new Error(
+    '[SECURITY FATAL] JWT_SECRET must be explicitly set to a strong unique secret (>= 32 chars) in production! Fallback or placeholder keys are strictly prohibited.',
+  );
 }
 export const JWT_SECRET = process.env.JWT_SECRET || DEFAULT_DEV_SECRET;
 

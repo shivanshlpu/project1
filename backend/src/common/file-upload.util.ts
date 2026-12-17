@@ -29,15 +29,15 @@ export function validateAndSanitizePhoto(
   const trimmed = photo.trim();
   if (!trimmed) return undefined;
 
-  // Allow storage keys or URLs (e.g. "photo-12345.jpg", "https://...")
+  // Allow storage keys or HTTPS URLs (e.g. "photo-12345.jpg", "https://...")
   if (
     !trimmed.startsWith('data:') &&
-    (trimmed.startsWith('http://') ||
-      trimmed.startsWith('https://') ||
-      /^[a-zA-Z0-9_\-\.\/]{3,120}$/.test(trimmed))
+    (trimmed.startsWith('https://') ||
+      (process.env.NODE_ENV !== 'production' && trimmed.startsWith('http://')) ||
+      /^[a-zA-Z0-9_\-.\/]{3,120}$/.test(trimmed))
   ) {
-    // Basic path traversal prevention in keys
-    if (trimmed.includes('..') || trimmed.includes('\\')) {
+    // Basic path traversal prevention in keys (also reject local file: or dot segments)
+    if (trimmed.includes('..') || trimmed.includes('\\') || trimmed.startsWith('/')) {
       throw new BadRequestException(`Invalid ${fieldName} path key: path traversal characters detected.`);
     }
     return trimmed;
@@ -87,11 +87,25 @@ export function validateAndSanitizePhoto(
     return trimmed;
   }
 
-  // If raw base64 without data URI prefix
+  // Strict validation: reject arbitrary raw non-image strings (no javascript:, file:, or HTML markup)
   if (trimmed.length > MAX_BASE64_LENGTH) {
     throw new BadRequestException(`${fieldName} exceeds maximum allowable size.`);
   }
 
-  return trimmed;
+  const rawBase64 = trimmed.replace(/\s+/g, '');
+  let detectedMime: string | null = null;
+  if (rawBase64.length >= 16 && rawBase64.length % 4 === 0 && /^[A-Za-z0-9+/=]+$/.test(rawBase64)) {
+    if (rawBase64.startsWith('/9j/')) detectedMime = 'image/jpeg';
+    else if (rawBase64.startsWith('iVBORw0KGgo')) detectedMime = 'image/png';
+    else if (rawBase64.startsWith('UklGR')) detectedMime = 'image/webp';
+  }
+
+  if (!detectedMime) {
+    throw new BadRequestException(
+      `Invalid ${fieldName} format: Must be an HTTPS URL, storage key, or valid JPEG/PNG/WebP image data.`,
+    );
+  }
+
+  return `data:${detectedMime};base64,${rawBase64}`;
 }
 

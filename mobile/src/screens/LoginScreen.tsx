@@ -25,6 +25,7 @@ interface LoginScreenProps {
     device_id: string;
     device_model: string;
     token?: string;
+    refresh_token?: string;
     hq_name?: string;
     hq_code?: string;
     hq_id?: string;
@@ -38,12 +39,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
 
-  
-  const [currentDeviceId, setCurrentDeviceId] = useState('dev-hw-s22-9f8a2c');
-  const [currentDeviceModel, setCurrentDeviceModel] = useState('Samsung Galaxy S22 (SM-S901B)');
-  const [isSimulatingOtherDevice, setIsSimulatingOtherDevice] = useState(false);
+  const [currentDeviceId, setCurrentDeviceId] = useState('');
+  const [currentDeviceModel, setCurrentDeviceModel] = useState('Detecting device hardware...');
+  const isClaimingOtpRef = React.useRef(false);
 
-  
   const [step, setStep] = useState<'credentials' | 'otp_verify'>('credentials');
   const [deviceAuthRequestId, setDeviceAuthRequestId] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -51,7 +50,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    
     DeviceBindingService.getDeviceProfile().then((profile) => {
       if (profile.deviceId) {
         setCurrentDeviceId(profile.deviceId);
@@ -60,283 +58,99 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     });
   }, []);
 
-  
-  const registeredMRs: Record<
-    string,
-    {
-      id: string;
-      name: string;
-      email: string;
-      phone: string;
-      role: string;
-      hq_name: string;
-      hq_code: string;
-      hq_id: string;
-      territory: string;
-      assigned_route_batches: string[];
-      bound_device_id?: string;
-      bound_device_model?: string;
+  const ensureDeviceProfile = async (): Promise<{ deviceId: string; deviceModel: string }> => {
+    if (currentDeviceId && currentDeviceId.trim().length > 0) {
+      return { deviceId: currentDeviceId, deviceModel: currentDeviceModel };
     }
-  > = {
-    
-    'kot': {
-      id: 'usr-mr-01',
-      name: 'Amar Dwivedi',
-      email: 'amar.dwivedi@ahtri.com',
-      phone: '9876543212',
-      role: 'MR',
-      hq_name: 'Kotma',
-      hq_code: 'KOT',
-      hq_id: 'HQ-KOT-001',
-      territory: 'Kotma HQ Territory',
-      assigned_route_batches: ['KOT-B01', 'KOT-B02', 'KOT-B03', 'KOT-B04', 'KOT-B05', 'KOT-B06', 'KOT-B07', 'KOT-B08', 'KOT-B09'],
-      bound_device_id: 'dev-hw-s22-9f8a2c',
-      bound_device_model: 'Samsung Galaxy S22 (SM-S901B)',
-    },
-    'amar.dwivedi@ahtri.com': {
-      id: 'usr-mr-01',
-      name: 'Amar Dwivedi',
-      email: 'amar.dwivedi@ahtri.com',
-      phone: '9876543212',
-      role: 'MR',
-      hq_name: 'Kotma',
-      hq_code: 'KOT',
-      hq_id: 'HQ-KOT-001',
-      territory: 'Kotma HQ Territory',
-      assigned_route_batches: ['KOT-B01', 'KOT-B02', 'KOT-B03', 'KOT-B04', 'KOT-B05', 'KOT-B06', 'KOT-B07', 'KOT-B08', 'KOT-B09'],
-      bound_device_id: 'dev-hw-s22-9f8a2c',
-      bound_device_model: 'Samsung Galaxy S22 (SM-S901B)',
-    },
-    'hq-kot-001': {
-      id: 'usr-mr-01',
-      name: 'Amar Dwivedi',
-      email: 'amar.dwivedi@ahtri.com',
-      phone: '9876543212',
-      role: 'MR',
-      hq_name: 'Kotma',
-      hq_code: 'KOT',
-      hq_id: 'HQ-KOT-001',
-      territory: 'Kotma HQ Territory',
-      assigned_route_batches: ['KOT-B01', 'KOT-B02', 'KOT-B03', 'KOT-B04', 'KOT-B05', 'KOT-B06', 'KOT-B07', 'KOT-B08', 'KOT-B09'],
-      bound_device_id: 'dev-hw-s22-9f8a2c',
-      bound_device_model: 'Samsung Galaxy S22 (SM-S901B)',
-    },
-
-    
-    'shd': {
-      id: 'usr-mr-02',
-      name: 'Aman Rathore',
-      email: 'aman.rathore@ahtri.com',
-      phone: '9876543213',
-      role: 'MR',
-      hq_name: 'Shahdol',
-      hq_code: 'SHD',
-      hq_id: 'HQ-SHD-001',
-      territory: 'Shahdol HQ Territory',
-      assigned_route_batches: ['SHD-B01', 'SHD-B02', 'SHD-B03', 'SHD-B04', 'SHD-B05'],
-      bound_device_id: 'dev-hw-oneplus-71b4e0',
-      bound_device_model: 'OnePlus 11 5G (CPH2449)',
-    },
-    'aman.rathore@ahtri.com': {
-      id: 'usr-mr-02',
-      name: 'Aman Rathore',
-      email: 'aman.rathore@ahtri.com',
-      phone: '9876543213',
-      role: 'MR',
-      hq_name: 'Shahdol',
-      hq_code: 'SHD',
-      hq_id: 'HQ-SHD-001',
-      territory: 'Shahdol HQ Territory',
-      assigned_route_batches: ['SHD-B01', 'SHD-B02', 'SHD-B03', 'SHD-B04', 'SHD-B05'],
-      bound_device_id: 'dev-hw-oneplus-71b4e0',
-      bound_device_model: 'OnePlus 11 5G (CPH2449)',
-    },
-    'hq-shd-001': {
-      id: 'usr-mr-02',
-      name: 'Aman Rathore',
-      email: 'aman.rathore@ahtri.com',
-      phone: '9876543213',
-      role: 'MR',
-      hq_name: 'Shahdol',
-      hq_code: 'SHD',
-      hq_id: 'HQ-SHD-001',
-      territory: 'Shahdol HQ Territory',
-      assigned_route_batches: ['SHD-B01', 'SHD-B02', 'SHD-B03', 'SHD-B04', 'SHD-B05'],
-      bound_device_id: 'dev-hw-oneplus-71b4e0',
-      bound_device_model: 'OnePlus 11 5G (CPH2449)',
-    },
-
-    
-    'amb': {
-      id: 'usr-mr-03',
-      name: 'Ashish Soni',
-      email: 'ashish.soni@ahtri.com',
-      phone: '9876543214',
-      role: 'MR',
-      hq_name: 'Ambikapur',
-      hq_code: 'AMB',
-      hq_id: 'HQ-AMB-001',
-      territory: 'Ambikapur HQ Territory',
-      assigned_route_batches: ['AMB-B01', 'AMB-B02', 'AMB-B03', 'AMB-B04', 'AMB-B05'],
-    },
-    'ashish.soni@ahtri.com': {
-      id: 'usr-mr-03',
-      name: 'Ashish Soni',
-      email: 'ashish.soni@ahtri.com',
-      phone: '9876543214',
-      role: 'MR',
-      hq_name: 'Ambikapur',
-      hq_code: 'AMB',
-      hq_id: 'HQ-AMB-001',
-      territory: 'Ambikapur HQ Territory',
-      assigned_route_batches: ['AMB-B01', 'AMB-B02', 'AMB-B03', 'AMB-B04', 'AMB-B05'],
-    },
-    'amar@ahtri.com': {
-      id: 'usr-mr-01',
-      name: 'Amar Dwivedi',
-      email: 'amar.dwivedi@ahtri.com',
-      phone: '9876543212',
-      role: 'MR',
-      hq_name: 'Kotma',
-      hq_code: 'KOT',
-      hq_id: 'HQ-KOT-001',
-      territory: 'Kotma HQ Territory',
-      assigned_route_batches: ['KOT-B01', 'KOT-B02', 'KOT-B03', 'KOT-B04', 'KOT-B05', 'KOT-B06', 'KOT-B07', 'KOT-B08', 'KOT-B09'],
-      bound_device_id: 'dev-hw-s22-9f8a2c',
-      bound_device_model: 'Samsung Galaxy S22 (SM-S901B)',
-    },
-    '9876543212': {
-      id: 'usr-mr-01',
-      name: 'Amar Dwivedi',
-      email: 'amar.dwivedi@ahtri.com',
-      phone: '9876543212',
-      role: 'MR',
-      hq_name: 'Kotma',
-      hq_code: 'KOT',
-      hq_id: 'HQ-KOT-001',
-      territory: 'Kotma HQ Territory',
-      assigned_route_batches: ['KOT-B01', 'KOT-B02', 'KOT-B03', 'KOT-B04', 'KOT-B05', 'KOT-B06', 'KOT-B07', 'KOT-B08', 'KOT-B09'],
-      bound_device_id: 'dev-hw-s22-9f8a2c',
-      bound_device_model: 'Samsung Galaxy S22 (SM-S901B)',
-    },
-    'aman@ahtri.com': {
-      id: 'usr-mr-02',
-      name: 'Aman Rathore',
-      email: 'aman.rathore@ahtri.com',
-      phone: '9876543213',
-      role: 'MR',
-      hq_name: 'Shahdol',
-      hq_code: 'SHD',
-      hq_id: 'HQ-SHD-001',
-      territory: 'Shahdol HQ Territory',
-      assigned_route_batches: ['SHD-B01', 'SHD-B02', 'SHD-B03', 'SHD-B04', 'SHD-B05'],
-      bound_device_id: 'dev-hw-oneplus-71b4e0',
-      bound_device_model: 'OnePlus 11 5G (CPH2449)',
-    },
-    '9876543213': {
-      id: 'usr-mr-02',
-      name: 'Aman Rathore',
-      email: 'aman.rathore@ahtri.com',
-      phone: '9876543213',
-      role: 'MR',
-      hq_name: 'Shahdol',
-      hq_code: 'SHD',
-      hq_id: 'HQ-SHD-001',
-      territory: 'Shahdol HQ Territory',
-      assigned_route_batches: ['SHD-B01', 'SHD-B02', 'SHD-B03', 'SHD-B04', 'SHD-B05'],
-      bound_device_id: 'dev-hw-oneplus-71b4e0',
-      bound_device_model: 'OnePlus 11 5G (CPH2449)',
-    },
-    'ashish@ahtri.com': {
-      id: 'usr-mr-03',
-      name: 'Ashish Soni',
-      email: 'ashish.soni@ahtri.com',
-      phone: '9876543214',
-      role: 'MR',
-      hq_name: 'Ambikapur',
-      hq_code: 'AMB',
-      hq_id: 'HQ-AMB-001',
-      territory: 'Ambikapur HQ Territory',
-      assigned_route_batches: ['AMB-B01', 'AMB-B02', 'AMB-B03', 'AMB-B04', 'AMB-B05'],
-    },
-    '9876543214': {
-      id: 'usr-mr-03',
-      name: 'Ashish Soni',
-      email: 'ashish.soni@ahtri.com',
-      phone: '9876543214',
-      role: 'MR',
-      hq_name: 'Ambikapur',
-      hq_code: 'AMB',
-      hq_id: 'HQ-AMB-001',
-      territory: 'Ambikapur HQ Territory',
-      assigned_route_batches: ['AMB-B01', 'AMB-B02', 'AMB-B03', 'AMB-B04', 'AMB-B05'],
-      bound_device_id: 'dev-hw-pixel7-5a2e1d',
-      bound_device_model: 'Google Pixel 7 (GVU6C)',
-    },
-    
+    const profile = await DeviceBindingService.getDeviceProfile();
+    if (profile.deviceId) {
+      setCurrentDeviceId(profile.deviceId);
+      setCurrentDeviceModel(profile.summary);
+      return { deviceId: profile.deviceId, deviceModel: profile.summary };
+    }
+    return { deviceId: '', deviceModel: currentDeviceModel };
   };
 
-  const handleToggleDeviceSimulation = () => {
-    if (isSimulatingOtherDevice) {
-      
-      setCurrentDeviceId('dev-hw-s22-9f8a2c');
-      setCurrentDeviceModel('Samsung Galaxy S22 (SM-S901B)');
-      setIsSimulatingOtherDevice(false);
-    } else {
-      
-      setCurrentDeviceId('dev-hw-unauthorized-x999');
-      setCurrentDeviceModel('Redmi Note 12 (UNAUTHORIZED DEVICE)');
-      setIsSimulatingOtherDevice(true);
+  const buildSessionPayload = (
+    data: any,
+    deviceId: string,
+    deviceModel: string,
+    fallbackIdentifier: string,
+    fallbackPhone: string,
+  ) => {
+    if (!data?.user?.id || !data?.access_token) {
+      throw new Error('Server returned an incomplete authentication session.');
     }
+    return {
+      id: data.user.id,
+      name: data.user.name || fallbackIdentifier,
+      email: data.user.email || fallbackIdentifier,
+      phone: data.user.phone || fallbackPhone,
+      role: data.user.role || 'MR',
+      device_id: deviceId,
+      device_model: deviceModel,
+      token: data.access_token,
+      refresh_token: data.refresh_token,
+      hq_name: data.user.hq_name,
+      hq_code: data.user.hq_code,
+      hq_id: data.user.hq_id,
+      assigned_territory: data.user.assigned_territory || data.user.territory,
+      assigned_route_batches: data.user.assigned_route_batches || data.user.route_batches,
+    };
   };
 
-  
   // Poll for owner approval from Dashboard if waiting on OTP screen
   useEffect(() => {
     if (step !== 'otp_verify' || !deviceAuthRequestId) return;
     let isCancelled = false;
 
     const interval = setInterval(async () => {
+      if (isClaimingOtpRef.current || isCancelled) return;
       try {
+        const { deviceId: activeDeviceId, deviceModel: activeDeviceModel } = await ensureDeviceProfile();
+        if (!activeDeviceId) return;
+
         const baseUrl = await ApiConfig.getBaseUrl();
-        const res = await fetch(`${baseUrl}/auth/device-otp/status/${deviceAuthRequestId}`);
+        const res = await fetch(`${baseUrl}/auth/device-otp/status/${encodeURIComponent(deviceAuthRequestId)}`);
         if (res.ok) {
           const data = await res.json();
           const approved = data && (data.approved || data.status === 'APPROVED');
-          if (approved && !isCancelled) {
-            const claimRes = await fetch(`${baseUrl}/auth/device-otp/claim`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                requestId: deviceAuthRequestId,
-                deviceId: currentDeviceId,
-              }),
-            });
-            if (claimRes.ok && !isCancelled) {
-              const claimData = await claimRes.json();
-              if (claimData.access_token) {
-                await AsyncStorage.removeItem('@ahtri_requires_reauth_otp').catch(() => {});
-                const sessionPayload = {
-                  id: claimData.user?.id || 'usr-mr-02',
-                  name: claimData.user?.name || identifier,
-                  email: claimData.user?.email || identifier,
-                  phone: claimData.user?.phone || phone,
-                  role: claimData.user?.role || 'MR',
-                  device_id: currentDeviceId,
-                  device_model: currentDeviceModel,
-                  token: claimData.access_token,
-                  hq_name: claimData.user?.hq_name,
-                  hq_code: claimData.user?.hq_code,
-                  hq_id: claimData.user?.hq_id,
-                  assigned_territory: claimData.user?.assigned_territory || claimData.user?.territory,
-                  assigned_route_batches: claimData.user?.assigned_route_batches || claimData.user?.route_batches,
-                };
-                await AsyncStorage.setItem('@ahtri_cached_user_session', JSON.stringify(sessionPayload)).catch(() => {});
-                Alert.alert(
-                  'Owner Approved ✓',
-                  'Your phone has been approved by the Administrator and bound to your account.',
-                );
-                onLoginSuccess(sessionPayload);
+          if (approved && !isCancelled && !isClaimingOtpRef.current) {
+            isClaimingOtpRef.current = true;
+            try {
+              const claimRes = await fetch(`${baseUrl}/auth/device-otp/claim`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  requestId: deviceAuthRequestId,
+                  deviceId: activeDeviceId,
+                }),
+              });
+              if (claimRes.ok && !isCancelled) {
+                const claimData = await claimRes.json();
+                if (claimData.access_token && claimData.user?.id) {
+                  isCancelled = true;
+                  clearInterval(interval);
+                  await AsyncStorage.removeItem('@ahtri_requires_reauth_otp').catch(() => {});
+                  const sessionPayload = buildSessionPayload(
+                    claimData,
+                    activeDeviceId,
+                    activeDeviceModel,
+                    identifier.trim(),
+                    phone.trim(),
+                  );
+                  await AsyncStorage.setItem('@ahtri_cached_user_session', JSON.stringify(sessionPayload)).catch(() => {});
+                  Alert.alert(
+                    'Owner Approved ✓',
+                    'Your phone has been approved by the Administrator and bound to your account.',
+                  );
+                  onLoginSuccess(sessionPayload);
+                  return;
+                }
+              }
+            } finally {
+              if (!isCancelled) {
+                isClaimingOtpRef.current = false;
               }
             }
           }
@@ -352,25 +166,33 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
 
   const handleLogin = async () => {
     const rawId = identifier.trim();
-    const cleanId = rawId.toLowerCase();
     const cleanPhone = phone.trim();
+    const serverIdentifier = cleanPhone || rawId;
+    if (!serverIdentifier || !password) {
+      Alert.alert('Credentials Required', 'Please enter your login identifier/phone number and password.');
+      return;
+    }
+
     setIsSubmitting(true);
     setOtpError('');
 
-    const knownMr = registeredMRs[cleanId] || (cleanPhone ? Object.values(registeredMRs).find((u: any) => u.phone === cleanPhone) : undefined);
-    const serverIdentifier = cleanPhone || rawId.trim();
-
     try {
+      const { deviceId: activeDeviceId, deviceModel: activeDeviceModel } = await ensureDeviceProfile();
+      if (!activeDeviceId) {
+        Alert.alert('Device ID Unavailable', 'Could not read device hardware identity. Please restart the app.');
+        return;
+      }
+
       const baseUrl = await ApiConfig.getBaseUrl();
       const res = await fetch(`${baseUrl}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           identifier: serverIdentifier,
-          phone: cleanPhone || knownMr?.phone,
+          phone: cleanPhone || undefined,
           password: password,
-          device_id: currentDeviceId,
-          device_model: currentDeviceModel,
+          device_id: activeDeviceId,
+          device_model: activeDeviceModel,
         }),
       });
 
@@ -380,54 +202,44 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         if (data.requires_device_otp) {
           let reqId = data.request_id;
           if (!reqId) {
-            try {
-              const reqRes = await fetch(`${baseUrl}/auth/device-otp/request`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  identifier: cleanId,
-                  deviceId: currentDeviceId,
-                  deviceModel: currentDeviceModel,
-                }),
-              });
-              const reqData = await reqRes.json();
-              if (reqData.request_id) {
-                reqId = reqData.request_id;
-              }
-            } catch {}
+            const reqRes = await fetch(`${baseUrl}/auth/device-otp/request`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                identifier: serverIdentifier,
+                password: password,
+                deviceId: activeDeviceId,
+                deviceModel: activeDeviceModel,
+              }),
+            });
+            const reqData = await reqRes.json().catch(() => ({}));
+            if (reqRes.ok && reqData.request_id) {
+              reqId = reqData.request_id;
+            } else {
+              Alert.alert('Authorization Error', reqData?.message || 'Unable to request device authorization.');
+              return;
+            }
           }
-          setDeviceAuthRequestId(reqId || `req-${Date.now()}`);
+          setDeviceAuthRequestId(reqId);
           setStep('otp_verify');
-          setIsSubmitting(false);
           return;
         }
 
         if (data.access_token) {
           await AsyncStorage.removeItem('@ahtri_requires_reauth_otp').catch(() => {});
-          
-          const sessionPayload = {
-            id: data.user?.id || 'usr-mr-02',
-            name: data.user?.name || 'Aman Rathore',
-            email: data.user?.email || cleanId,
-            phone: data.user?.phone || phone,
-            role: data.user?.role || 'MR',
-            device_id: currentDeviceId,
-            device_model: currentDeviceModel,
-            token: data.access_token,
-            hq_name: data.user?.hq_name,
-            hq_code: data.user?.hq_code,
-            hq_id: data.user?.hq_id,
-            assigned_territory: data.user?.assigned_territory || data.user?.territory,
-            assigned_route_batches: data.user?.assigned_route_batches || data.user?.route_batches,
-          };
+          const sessionPayload = buildSessionPayload(
+            data,
+            activeDeviceId,
+            activeDeviceModel,
+            serverIdentifier,
+            cleanPhone,
+          );
           await AsyncStorage.setItem('@ahtri_cached_user_session', JSON.stringify(sessionPayload)).catch(() => {});
           onLoginSuccess(sessionPayload);
-          setIsSubmitting(false);
           return;
         }
       } else {
         Alert.alert('Login Failed', data.message || 'Invalid credentials.');
-        setIsSubmitting(false);
         return;
       }
     } catch {
@@ -435,7 +247,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         'Connection Failed',
         'Unable to reach server. Please check your internet connection.',
       );
-      setIsSubmitting(false);
       return;
     } finally {
       setIsSubmitting(false);
@@ -453,6 +264,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     setOtpError('');
 
     try {
+      const { deviceId: activeDeviceId, deviceModel: activeDeviceModel } = await ensureDeviceProfile();
+      if (!activeDeviceId) {
+        setOtpError('Device hardware identity unavailable. Please restart the app.');
+        return;
+      }
+
       const baseUrl = await ApiConfig.getBaseUrl();
       const res = await fetch(`${baseUrl}/auth/device-otp/verify`, {
         method: 'POST',
@@ -460,8 +277,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         body: JSON.stringify({
           requestId: deviceAuthRequestId,
           otp: cleanOtp,
-          deviceId: currentDeviceId,
-          deviceModel: currentDeviceModel,
+          deviceId: activeDeviceId,
+          deviceModel: activeDeviceModel,
         }),
       });
 
@@ -473,21 +290,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
           'Phone Authorized ✓',
           'Your phone has been approved by the Administrator and locked to your account.',
         );
-        const sessionPayload = {
-          id: data.user?.id || 'usr-mr-02',
-          name: data.user?.name || identifier,
-          email: data.user?.email || identifier,
-          phone: data.user?.phone || phone,
-          role: data.user?.role || 'MR',
-          device_id: currentDeviceId,
-          device_model: currentDeviceModel,
-          token: data.access_token,
-          hq_name: data.user?.hq_name,
-          hq_code: data.user?.hq_code,
-          hq_id: data.user?.hq_id,
-          assigned_territory: data.user?.assigned_territory || data.user?.territory,
-          assigned_route_batches: data.user?.assigned_route_batches || data.user?.route_batches,
-        };
+        const sessionPayload = buildSessionPayload(
+          data,
+          activeDeviceId,
+          activeDeviceModel,
+          identifier.trim(),
+          phone.trim(),
+        );
         await AsyncStorage.setItem('@ahtri_cached_user_session', JSON.stringify(sessionPayload)).catch(() => {});
         onLoginSuccess(sessionPayload);
       } else {
@@ -510,16 +319,24 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       setStep('credentials');
       return;
     }
+    if (isClaimingOtpRef.current) return;
 
+    isClaimingOtpRef.current = true;
     setIsSubmitting(true);
     try {
+      const { deviceId: activeDeviceId, deviceModel: activeDeviceModel } = await ensureDeviceProfile();
+      if (!activeDeviceId) {
+        Alert.alert('Device Error', 'Device hardware identity unavailable. Please restart the app.');
+        return;
+      }
+
       const baseUrl = await ApiConfig.getBaseUrl();
       const res = await fetch(`${baseUrl}/auth/device-otp/claim`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           requestId: deviceAuthRequestId,
-          deviceId: currentDeviceId,
+          deviceId: activeDeviceId,
         }),
       });
 
@@ -530,21 +347,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
           'Owner Approved ✓',
           'Your device has been approved by the Administrator and locked to your account.',
         );
-        const sessionPayload = {
-          id: data.user?.id || 'usr-mr-02',
-          name: data.user?.name || identifier,
-          email: data.user?.email || identifier,
-          phone: data.user?.phone || phone,
-          role: data.user?.role || 'MR',
-          device_id: currentDeviceId,
-          device_model: currentDeviceModel,
-          token: data.access_token,
-          hq_name: data.user?.hq_name,
-          hq_code: data.user?.hq_code,
-          hq_id: data.user?.hq_id,
-          assigned_territory: data.user?.assigned_territory || data.user?.territory,
-          assigned_route_batches: data.user?.assigned_route_batches || data.user?.route_batches,
-        };
+        const sessionPayload = buildSessionPayload(
+          data,
+          activeDeviceId,
+          activeDeviceModel,
+          identifier.trim(),
+          phone.trim(),
+        );
         await AsyncStorage.setItem('@ahtri_cached_user_session', JSON.stringify(sessionPayload)).catch(() => {});
         onLoginSuccess(sessionPayload);
       } else {
@@ -560,11 +369,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         'Unable to contact server. Please verify your internet connection and try again.',
       );
     } finally {
+      isClaimingOtpRef.current = false;
       setIsSubmitting(false);
     }
   };
 
-  
   if (step === 'otp_verify') {
     return (
       <ScrollView contentContainerStyle={styles.container}>
@@ -661,7 +470,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     );
   }
 
-  
   return (
     <ScrollView contentContainerStyle={styles.container}>
 

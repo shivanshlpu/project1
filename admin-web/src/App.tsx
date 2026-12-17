@@ -534,8 +534,20 @@ export const App: React.FC = () => {
   };
 
   const handleLogout = () => {
+    const refreshToken = localStorage.getItem('ahtri_refresh_token');
+    const authToken = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
+    if (authToken || refreshToken) {
+      resilientFetch('/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({ refreshToken: refreshToken || undefined }),
+        keepalive: true,
+      }).catch(() => {});
+    }
     localStorage.removeItem('ahtri_auth_token');
+    localStorage.removeItem('token');
+    localStorage.removeItem('ahtri_refresh_token');
     localStorage.removeItem('ahtri_user');
+    localStorage.removeItem('ahtri_manager_name');
     localStorage.removeItem('ahtri_active_manager_tab');
     localStorage.removeItem('ahtri_active_tab');
     try {

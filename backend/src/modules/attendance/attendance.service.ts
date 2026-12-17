@@ -14,7 +14,7 @@ import {
   UpdateAttendanceSettingsDto,
 } from './dto/attendance.dto';
 import { Attendance, AttendanceSettings } from '../../database/database.types';
-import { computeAttendanceDeviations } from './attendance.utils';
+import { computeAttendanceDeviations, getIstDateString } from './attendance.utils';
 import { validateAndSanitizePhoto } from '../../common/file-upload.util';
 
 @Injectable()
@@ -133,10 +133,27 @@ export class AttendanceService implements OnModuleInit {
   async checkIn(userId: string, dto: CheckInDto) {
     this.purgeExpiredPhotos();
 
+    // Anti-Mock, Device Integrity & Live Camera validation MUST run before any update/return (§4, §21)
+    if (dto.is_mocked) {
+      throw new BadRequestException(
+        'Mock / fake GPS location detected on device. Location verification rejected.',
+      );
+    }
+    if (dto.developer_mode) {
+      throw new BadRequestException(
+        'Developer Mode is enabled on this device. Please disable it before using location-based attendance.',
+      );
+    }
+    if (dto.photo_source === 'GALLERY') {
+      throw new BadRequestException(
+        'Live camera photograph required. Gallery photos are not permitted for attendance.',
+      );
+    }
+
     const checkInPhotoClean = validateAndSanitizePhoto(dto.check_in_photo, 'check_in_photo');
     const photoKeyClean = validateAndSanitizePhoto(dto.photo_key, 'photo_key');
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getIstDateString();
     const existing = this.db.attendance.find(
       (a) => a.user_id === userId && a.date === todayStr,
     );
@@ -162,34 +179,15 @@ export class AttendanceService implements OnModuleInit {
       return { message: 'Attendance already recorded for today (photo & location updated)', attendance: existing };
     }
 
-    // Anti-Mock & Device Integrity validation (§4)
-    if (dto.is_mocked) {
-      throw new BadRequestException(
-        'Mock / fake GPS location detected on device. Location verification rejected.',
-      );
-    }
-    if (dto.developer_mode) {
-      throw new BadRequestException(
-        'Developer Mode is enabled on this device. Please disable it before using location-based attendance.',
-      );
-    }
-
-    // Photo verification (§21)
-    if (dto.photo_source === 'GALLERY') {
-      throw new BadRequestException(
-        'Live camera photograph required. Gallery photos are not permitted for attendance.',
-      );
-    }
-
     const accuracy = dto.gps_accuracy_m ?? 10;
 
-    // Preserve original punch-in timestamp if synced from offline queue on the same day
+    // Preserve original punch-in timestamp if synced from offline queue on the same IST day
     let now = new Date();
     if (dto.check_in_at) {
       const parsedIn = new Date(dto.check_in_at);
       if (
         !isNaN(parsedIn.getTime()) &&
-        parsedIn.toISOString().split('T')[0] === todayStr &&
+        getIstDateString(parsedIn) === todayStr &&
         parsedIn.getTime() <= Date.now() + 60_000
       ) {
         now = parsedIn;
@@ -255,7 +253,7 @@ export class AttendanceService implements OnModuleInit {
 
   // === 3. PUNCH-OUT (§23 & §24) ===
   async checkOut(userId: string, dto: CheckOutDto) {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getIstDateString();
     const record = this.db.attendance.find(
       (a) => a.user_id === userId && a.date === todayStr,
     );
@@ -280,14 +278,14 @@ export class AttendanceService implements OnModuleInit {
       );
     }
 
-    // Preserve original punch-out timestamp if synced from offline queue on the same day
+    // Preserve original punch-out timestamp if synced from offline queue on the same IST day
     let now = new Date();
     if (dto.check_out_at) {
       const parsedOut = new Date(dto.check_out_at);
       const inMs = new Date(record.check_in_at).getTime();
       if (
         !isNaN(parsedOut.getTime()) &&
-        parsedOut.toISOString().split('T')[0] === todayStr &&
+        getIstDateString(parsedOut) === todayStr &&
         parsedOut.getTime() >= inMs &&
         parsedOut.getTime() <= Date.now() + 60_000
       ) {
@@ -333,7 +331,7 @@ export class AttendanceService implements OnModuleInit {
   // === 4. MR ATTENDANCE HISTORY (§25) ===
   async getMyAttendance(userId: string, month?: string) {
     this.purgeExpiredPhotos();
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getIstDateString();
 
     return this.db.attendance
       .filter((a) => a.user_id === userId)
@@ -356,7 +354,7 @@ export class AttendanceService implements OnModuleInit {
   // === 5. ADMIN ATTENDANCE TABLE & FILTERS (§26) ===
   async getAdminAttendance(filter: AttendanceFilterDto) {
     this.purgeExpiredPhotos();
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getIstDateString();
 
     const userIdFilter = filter.user_id || filter.mr_id;
     const startDateFilter = filter.startDate || filter.date_from;

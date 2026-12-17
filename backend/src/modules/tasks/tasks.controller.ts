@@ -54,14 +54,17 @@ export class TasksController {
   }
 
   @Get('recent-completions')
-  async getRecentCompletions(@Query('limit') limit?: string) {
+  async getRecentCompletions(
+    @CurrentUser() user: any,
+    @Query('limit') limit?: string,
+  ) {
     const lim = parseInt(limit || '10', 10);
-    return this.tasksService.getRecentCompletions(lim);
+    return this.tasksService.getRecentCompletions(lim, user);
   }
 
   @Get(':id')
-  async getTaskById(@Param('id') id: string) {
-    return this.tasksService.getTaskById(id);
+  async getTaskById(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.tasksService.getTaskById(id, user);
   }
 
   @Post(':id/start')

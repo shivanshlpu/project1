@@ -48,9 +48,36 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   const [lateEntryNotice, setLateEntryNotice] = useState<string | null>(null);
   const [earlyExitNotice, setEarlyExitNotice] = useState<string | null>(null);
 
-  const todayStr = new Date().toISOString().split('T')[0];
-  const userId = currentUser?.id || 'usr-mr-01';
+  const getIstDateString = (): string => {
+    try {
+      const formatted = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
+      if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) return formatted;
+    } catch {}
+    return new Date(Date.now() + 330 * 60 * 1000).toISOString().split('T')[0];
+  };
+
+  const todayStr = getIstDateString();
+  const userId = currentUser?.id || '';
   const ATTENDANCE_KEY = `@ahtri_attendance_${userId}_${todayStr}`;
+
+  useEffect(() => {
+    let active = true;
+    CameraService.recoverPendingCameraResult({ aspect: [4, 4] })
+      .then((recovered) => {
+        if (active && recovered) {
+          setSelfiePhoto(recovered);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   
   useEffect(() => {
@@ -272,14 +299,10 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
             const photo = await CameraService.captureLivePhoto({
               aspect: [4, 4],
               quality: 0.5, // Compressed for fast upload and storage efficiency
+              allowsEditing: false,
             });
             if (photo) {
               setSelfiePhoto(photo);
-            } else {
-              Alert.alert(
-                'Camera Notice',
-                'Camera permission is required or capture was cancelled. You can retry taking your photo.'
-              );
             }
           },
         },
@@ -300,12 +323,24 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
     setIsLoading(true);
     try {
       
-      const coords = await LocationService.getCurrentLocation({ timeoutMs: 10000, targetAccuracy: 25 });
-      const defaultLat = (currentUser as any)?.hq_code === 'KOT' ? 23.2015 : (currentUser as any)?.hq_code === 'AMB' ? 23.1188 : 23.2962;
-      const defaultLon = (currentUser as any)?.hq_code === 'KOT' ? 81.9682 : (currentUser as any)?.hq_code === 'AMB' ? 83.1977 : 81.3537;
-      const lat = coords?.latitude || defaultLat;
-      const lon = coords?.longitude || defaultLon;
-      const accuracy = coords?.accuracy ? Math.round(coords.accuracy) : 10;
+      const coords = await LocationService.getCurrentLocation({ timeoutMs: 12000, targetAccuracy: 25 });
+      if (
+        !coords ||
+        typeof coords.latitude !== 'number' ||
+        typeof coords.longitude !== 'number' ||
+        !Number.isFinite(coords.latitude) ||
+        !Number.isFinite(coords.longitude) ||
+        (coords.latitude === 0 && coords.longitude === 0)
+      ) {
+        Alert.alert(
+          'GPS Location Required',
+          'Unable to capture your live GPS coordinates. Please enable Location/GPS, move near an open space, and try again.',
+        );
+        return;
+      }
+      const lat = coords.latitude;
+      const lon = coords.longitude;
+      const accuracy = typeof coords.accuracy === 'number' && coords.accuracy > 0 ? Math.round(coords.accuracy) : 25;
       const isMocked = (coords as any)?.isMocked || (coords as any)?.is_mocked || false;
       const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const gpsFormatted = `GPS: ${lat.toFixed(4)}, ${lon.toFixed(4)} (±${accuracy}m)`;
@@ -331,6 +366,14 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
             console.warn('FileSystem direct read error in AttendanceScreen:', fsErr);
           }
         }
+      }
+
+      if (!photoPayload) {
+        Alert.alert(
+          'Live Photo Required',
+          'Could not attach your captured live photo. Please capture your photo again before punching in.',
+        );
+        return;
       }
 
       const photoKey = `photo_att_in_${Date.now()}`;
@@ -421,12 +464,24 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   const handleCheckOut = async () => {
     setIsLoading(true);
     try {
-      const coords = await LocationService.getCurrentLocation({ timeoutMs: 10000, targetAccuracy: 25 });
-      const defaultLat = (currentUser as any)?.hq_code === 'KOT' ? 23.2015 : (currentUser as any)?.hq_code === 'AMB' ? 23.1188 : 23.2962;
-      const defaultLon = (currentUser as any)?.hq_code === 'KOT' ? 81.9682 : (currentUser as any)?.hq_code === 'AMB' ? 83.1977 : 81.3537;
-      const lat = coords?.latitude || defaultLat;
-      const lon = coords?.longitude || defaultLon;
-      const accuracy = coords?.accuracy ? Math.round(coords.accuracy) : 12;
+      const coords = await LocationService.getCurrentLocation({ timeoutMs: 12000, targetAccuracy: 25 });
+      if (
+        !coords ||
+        typeof coords.latitude !== 'number' ||
+        typeof coords.longitude !== 'number' ||
+        !Number.isFinite(coords.latitude) ||
+        !Number.isFinite(coords.longitude) ||
+        (coords.latitude === 0 && coords.longitude === 0)
+      ) {
+        Alert.alert(
+          'GPS Location Required',
+          'Unable to capture your live GPS coordinates for punch-out. Please enable Location/GPS and try again.',
+        );
+        return;
+      }
+      const lat = coords.latitude;
+      const lon = coords.longitude;
+      const accuracy = typeof coords.accuracy === 'number' && coords.accuracy > 0 ? Math.round(coords.accuracy) : 25;
       const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const gpsFormatted = `GPS: ${lat.toFixed(4)}, ${lon.toFixed(4)} (±${accuracy}m)`;
 

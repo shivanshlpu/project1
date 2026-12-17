@@ -302,24 +302,19 @@ export const NotificationService = {
 
       let pushToken = '';
       try {
-        const tokenData = await Notifications.getExpoPushTokenAsync({
-          projectId: '60909a48-8c02-4b10-ba38-404119640394',
-        });
-        pushToken = tokenData.data;
-      } catch (expoTokenErr: any) {
-        console.warn('[NotificationService] Expo push token fetch notice, trying device token:', expoTokenErr?.message);
-        try {
-          const deviceToken = await Notifications.getDevicePushTokenAsync();
-          pushToken = deviceToken.data;
-        } catch {}
+        const deviceToken = await Notifications.getDevicePushTokenAsync();
+        if (typeof deviceToken?.data === 'string' && deviceToken.data.trim().length > 0) {
+          pushToken = deviceToken.data.trim();
+        }
+      } catch (fcmTokenErr: any) {
+        console.warn('[NotificationService] Native FCM device token unavailable:', fcmTokenErr?.message);
+        return null;
       }
 
       if (!pushToken) {
-        console.log('[NotificationService] Falling back to persistent device registration identifier.');
-        pushToken = `DEVICE_${userId}_${Platform.OS}`;
+        console.warn('[NotificationService] Empty native FCM token returned; skipping registration.');
+        return null;
       }
-
-      console.log('[NotificationService] Device Push Token obtained:', pushToken);
 
       const baseUrl = await ApiConfig.getBaseUrl();
       const headers = await ApiConfig.getAuthHeaders();

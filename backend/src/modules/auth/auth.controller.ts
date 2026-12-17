@@ -3,7 +3,7 @@ import { AuthService } from './auth.service';
 import { LoginDto, ForgotPasswordDto } from './dto/login.dto';
 import { RequestOtpDto, VerifyOtpDto } from './dto/otp.dto';
 import { RefreshTokenDto } from './dto/refresh.dto';
-import { VerifyDeviceOtpDto } from './dto/device-auth.dto';
+import { VerifyDeviceOtpDto, RequestDeviceOtpDto, ClaimDeviceAuthDto } from './dto/device-auth.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { RolesGuard } from '../../common/roles.guard';
 import { Roles } from '../../common/roles.decorator';
@@ -93,16 +93,19 @@ export class AuthController {
     const isPrivileged = callerUser?.role && ['SUPER_ADMIN', 'ADMIN'].includes(callerUser.role);
     // Non-privileged users can only log out their own user ID
     const targetUserId = isPrivileged && dto?.userId ? dto.userId : callerUser?.id;
-    return this.authService.logout(dto?.refreshToken, targetUserId, undefined, dto?.deviceId);
+    return this.authService.logout(dto?.refreshToken || dto?.refresh_token, targetUserId, undefined, dto?.deviceId);
   }
 
   @Post('device-otp/request')
   @UseGuards(AuthRateLimiterGuard)
   @HttpCode(HttpStatus.OK)
-  async requestDeviceOtp(
-    @Body() dto: { identifier: string; deviceId?: string; deviceModel?: string },
-  ) {
-    return this.authService.requestDeviceOtpForEmployee(dto.identifier, dto.deviceId, dto.deviceModel);
+  async requestDeviceOtp(@Body() dto: RequestDeviceOtpDto) {
+    return this.authService.requestDeviceOtpForEmployee(
+      dto.identifier,
+      dto.deviceId,
+      dto.deviceModel,
+      dto.password,
+    );
   }
 
   @Get('device-otp/status/:requestId')
@@ -115,7 +118,7 @@ export class AuthController {
   @Post('device-otp/claim')
   @UseGuards(AuthRateLimiterGuard)
   @HttpCode(HttpStatus.OK)
-  async claimApprovedDeviceAuth(@Body() dto: { requestId: string; deviceId?: string }) {
+  async claimApprovedDeviceAuth(@Body() dto: ClaimDeviceAuthDto) {
     return this.authService.claimApprovedDeviceAuth(dto.requestId, dto.deviceId);
   }
 
@@ -133,4 +136,3 @@ export class AuthController {
     return this.authService.forgotPassword(dto);
   }
 }
-

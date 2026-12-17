@@ -83,6 +83,10 @@ export class UpdateUserDto {
   @IsOptional()
   password?: string;
 
+  @IsString()
+  @IsOptional()
+  current_password?: string;
+
   @IsEnum(['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'MR'])
   @IsOptional()
   role?: 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'MR';

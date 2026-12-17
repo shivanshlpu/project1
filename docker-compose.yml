@@ -5,15 +5,15 @@ services:
     image: postgres:16-alpine
     container_name: ahtri_postgres
     environment:
-      POSTGRES_USER: ahtri_user
-      POSTGRES_PASSWORD: ahtri_password
-      POSTGRES_DB: ahtri_ffa
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: ${POSTGRES_DB:-ahtri_ffa}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ahtri_user -d ahtri_ffa"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB:-ahtri_ffa}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -29,9 +29,9 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       PORT: 3000
-      DATABASE_URL: ${DATABASE_URL:-postgresql://ahtri_user:ahtri_password@postgres:5432/ahtri_ffa?schema=public}
-      JWT_SECRET: ${JWT_SECRET:-ahtri_dev_jwt_secret_please_set_in_env}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-ahtri_dev_refresh_secret_please_set_in_env}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set to at least 32 random chars}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET must be set to at least 32 random chars}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
       JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
     depends_on:

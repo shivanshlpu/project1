@@ -147,8 +147,9 @@ export class TerritoriesController {
   async assignLocationToBatch(
     @Param('id') id: string,
     @Body() body: { location_id: string; action?: 'ASSIGN' | 'REMOVE' },
+    @CurrentUser() user: any,
   ) {
-    return this.territoriesService.assignLocationToBatch(id, body.location_id, body.action);
+    return this.territoriesService.assignLocationToBatch(id, body.location_id, body.action, user);
   }
 
   @Get('route-batches/settings/rate')

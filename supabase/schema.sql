@@ -478,13 +478,13 @@ CREATE INDEX IF NOT EXISTS idx_attendance_date ON public.attendance (date);
 -- Doctors & Visits: Territory mapping and daily call reporting
 CREATE INDEX IF NOT EXISTS idx_doctors_mr ON public.doctors (assigned_mr_id);
 CREATE INDEX IF NOT EXISTS idx_doctors_specialty ON public.doctors (specialty);
-CREATE INDEX IF NOT EXISTS idx_doctor_visits_mr_date ON public.doctor_visits (mr_id, visit_date);
+CREATE INDEX IF NOT EXISTS idx_doctor_visits_mr_start ON public.doctor_visits (mr_id, start_time);
 CREATE INDEX IF NOT EXISTS idx_doctor_visits_doctor ON public.doctor_visits (doctor_id);
 
 -- Operational Workflows: Expenses, Leave & Tour Plans
 CREATE INDEX IF NOT EXISTS idx_expenses_user_status ON public.expenses (user_id, status);
 CREATE INDEX IF NOT EXISTS idx_leave_requests_user_status ON public.leave_requests (user_id, status);
-CREATE INDEX IF NOT EXISTS idx_mtp_user_month ON public.monthly_tour_plans (user_id, month);
+CREATE INDEX IF NOT EXISTS idx_mtp_mr_month ON public.monthly_tour_plans (mr_id, month);
 
 -- Security & Device Binding: Fast auth validation & approval lookups
 CREATE INDEX IF NOT EXISTS idx_device_auth_lookup ON public.device_authorizations (user_id, device_id, status);

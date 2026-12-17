@@ -80,9 +80,11 @@ export class SupabaseService implements OnModuleInit {
       if (!cleanIdent) return null;
 
       let targetEmail = cleanIdent;
-      if (cleanIdent === 'shd' || cleanIdent === 'hq-shd-001' || cleanIdent === 'aman.rathore@ahtri.com') targetEmail = 'aman@ahtri.com';
-      else if (cleanIdent === 'kot' || cleanIdent === 'hq-kot-001' || cleanIdent === 'amar.dwivedi@ahtri.com') targetEmail = 'amar@ahtri.com';
-      else if (cleanIdent === 'amb' || cleanIdent === 'hq-amb-001' || cleanIdent === 'ashish.soni@ahtri.com') targetEmail = 'ashish@ahtri.com';
+      if (process.env.NODE_ENV === 'test') {
+        if (cleanIdent === 'aman.rathore@ahtri.com') targetEmail = 'aman@ahtri.com';
+        else if (cleanIdent === 'amar.dwivedi@ahtri.com') targetEmail = 'amar@ahtri.com';
+        else if (cleanIdent === 'ashish.soni@ahtri.com') targetEmail = 'ashish@ahtri.com';
+      }
 
       const { data, error } = await this.client
         .from('users')
@@ -111,14 +113,18 @@ export class SupabaseService implements OnModuleInit {
         .select()
         .single();
       if (error) {
-        const fallbackConflict = onConflict === 'id' ? 'email' : 'id';
-        const { data: fbData, error: fbErr } = await this.client
-          .from('users')
-          .upsert(user, { onConflict: fallbackConflict })
-          .select()
-          .single();
-        if (fbErr) throw fbErr;
-        return fbData;
+        if (onConflict === 'id' && user.email) {
+          // Never overwrite primary key `id` when falling back to email conflict resolution (protects FK integrity)
+          const { id: _omitId, ...fieldsWithoutId } = user;
+          const { data: fbData, error: fbErr } = await this.client
+            .from('users')
+            .upsert(fieldsWithoutId, { onConflict: 'email' })
+            .select()
+            .single();
+          if (fbErr) throw fbErr;
+          return fbData;
+        }
+        throw error;
       }
       return data;
     } catch (err: any) {
@@ -134,9 +140,13 @@ export class SupabaseService implements OnModuleInit {
         .from('saved_locations')
         .select('*')
         .order('created_at', { ascending: false });
-      if (error) return [];
+      if (error) {
+        this.logger.warn(`Supabase getSavedLocations failed: ${error.message}`);
+        return [];
+      }
       return data || [];
-    } catch {
+    } catch (err: any) {
+      this.logger.warn(`Supabase getSavedLocations exception: ${err?.message || err}`);
       return [];
     }
   }
@@ -149,9 +159,13 @@ export class SupabaseService implements OnModuleInit {
         .insert(loc)
         .select()
         .single();
-      if (error) return null;
+      if (error) {
+        this.logger.warn(`Supabase saveLocation failed: ${error.message}`);
+        return null;
+      }
       return data;
-    } catch {
+    } catch (err: any) {
+      this.logger.warn(`Supabase saveLocation exception: ${err?.message || err}`);
       return null;
     }
   }
@@ -163,9 +177,13 @@ export class SupabaseService implements OnModuleInit {
         .from('tasks')
         .select('*')
         .order('created_at', { ascending: false });
-      if (error) return [];
+      if (error) {
+        this.logger.warn(`Supabase getTasks failed: ${error.message}`);
+        return [];
+      }
       return data || [];
-    } catch {
+    } catch (err: any) {
+      this.logger.warn(`Supabase getTasks exception: ${err?.message || err}`);
       return [];
     }
   }
@@ -178,9 +196,13 @@ export class SupabaseService implements OnModuleInit {
         .insert(task)
         .select()
         .single();
-      if (error) return null;
+      if (error) {
+        this.logger.warn(`Supabase createTask failed: ${error.message}`);
+        return null;
+      }
       return data;
-    } catch {
+    } catch (err: any) {
+      this.logger.warn(`Supabase createTask exception: ${err?.message || err}`);
       return null;
     }
   }

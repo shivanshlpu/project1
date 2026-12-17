@@ -9,12 +9,7 @@ export const BACKGROUND_SYNC_TASK_NAME = 'AHTRI_BACKGROUND_SYNC_TASK';
 // Define the background task at the module level (required by expo-task-manager)
 TaskManager.defineTask(BACKGROUND_SYNC_TASK_NAME, async () => {
   try {
-    const rawUser = await AsyncStorage.getItem('@ahtri_user');
-    if (!rawUser) {
-      return BackgroundFetch.BackgroundFetchResult.NoData;
-    }
-
-    const user = JSON.parse(rawUser);
+    const user = await ApiConfig.getUser();
     const userId = user?.id;
     if (!userId) {
       return BackgroundFetch.BackgroundFetchResult.NoData;
@@ -22,6 +17,10 @@ TaskManager.defineTask(BACKGROUND_SYNC_TASK_NAME, async () => {
 
     const baseUrl = await ApiConfig.getBaseUrl();
     const headers = await ApiConfig.getAuthHeaders();
+    const authHeader = (headers as Record<string, string>)?.Authorization || (headers as Record<string, string>)?.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return BackgroundFetch.BackgroundFetchResult.NoData;
+    }
 
     let foundNewData = false;
 

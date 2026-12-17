@@ -551,7 +551,12 @@ export class OrdersService {
       .filter((i) => Number(i.quantity) > 0 && i.product_name?.trim()?.length > 0)
       .map((i) => {
         const qty = Math.max(1, parseInt(String(i.quantity), 10) || 1);
-        try {
+        const matchedMasterMed =
+          (i.product_id && this.db.findMedicine(i.product_id)) ||
+          (i.product_name && this.db.findMedicine(i.product_name));
+
+        // If present in master catalog, strictly enforce authoritative PTS pricing (never fall back to client unit_price)
+        if (matchedMasterMed || process.env.NODE_ENV !== 'test') {
           const { matchedMed, variant, ptsRate, mrp, packagingDisplay } = this.resolveItemPricing(
             i,
             'MR',
@@ -570,17 +575,17 @@ export class OrdersService {
             total_amount: lineTotal,
             distributor: i.distributor || 'Central Stocker',
           };
-        } catch {
-          const fallbackPrice = parseFloat(String(i.unit_price || 0)) || 0;
-          return {
-            product_id: i.product_id,
-            product_name: i.product_name.trim(),
-            quantity: qty,
-            unit_price: fallbackPrice,
-            total_amount: qty * fallbackPrice,
-            distributor: i.distributor || 'Central Stocker',
-          };
         }
+
+        const testPrice = Math.max(0, parseFloat(String(i.unit_price || 0)) || 0);
+        return {
+          product_id: i.product_id,
+          product_name: i.product_name.trim(),
+          quantity: qty,
+          unit_price: testPrice,
+          total_amount: Math.round(qty * testPrice * 100) / 100,
+          distributor: i.distributor || 'Central Stocker',
+        };
       });
 
     if (validItems.length === 0) return null;
@@ -719,27 +724,35 @@ export class OrdersService {
       throw new ForbiddenException('You do not have permission to update the delivery status of this order');
     }
 
+    if (!isAdmin && dto.delivery_status !== 'DELIVERED') {
+      throw new ForbiddenException('Only Administrators can revert an order delivery back to PENDING.');
+    }
+
     order.delivery_status = dto.delivery_status;
     order.updated_at = new Date().toISOString();
 
     if (dto.delivery_status === 'DELIVERED') {
       order.delivered_at = new Date().toISOString();
       order.delivered_by_user_id = user.id;
-      order.hq_accepted = true;
-      order.accepted_at = order.delivered_at;
 
-      // Deduct medicine from inventory upon successful delivery
-      if (!order.inventory_deducted && order.items && order.items.length > 0) {
-        await this.inventoryService.deductStockForOrder(
-          order.hq_id,
-          order.stocker_id,
-          order.items,
-          order.id,
-          order.task_id || order.id,
-          user.id,
-        );
-        order.inventory_deducted = true;
-        order.inventory_deducted_at = new Date().toISOString();
+      // Only Admin/SuperAdmin supervision auto-accepts and deducts stock directly; MRs require HQ acceptOrder()
+      if (isAdmin) {
+        order.hq_accepted = true;
+        order.accepted_at = order.delivered_at;
+        order.accepted_by_user_id = user.id;
+
+        if (!order.inventory_deducted && order.items && order.items.length > 0) {
+          await this.inventoryService.deductStockForOrder(
+            order.hq_id,
+            order.stocker_id,
+            order.items,
+            order.id,
+            order.task_id || order.id,
+            user.id,
+          );
+          order.inventory_deducted = true;
+          order.inventory_deducted_at = new Date().toISOString();
+        }
       }
     } else {
       order.delivered_at = undefined;

@@ -28,7 +28,7 @@ jobs:
       - name: Install Semgrep
         run: pip install semgrep
       - name: Run Semgrep
-        run: semgrep scan --config p/security-audit --config p/secrets --config p/owasp-top-ten --sarif --output semgrep.sarif --no-error
+        run: semgrep scan --config p/security-audit --config p/secrets --config p/owasp-top-ten --error --sarif --output semgrep.sarif
       - name: Upload SARIF report
         uses: github/codeql-action/upload-sarif@v3
         if: always()
@@ -49,11 +49,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           scan-type: 'fs'
           scan-ref: '.'
           severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+          ignore-unfixed: true
 
   gitleaks:
     name: Gitleaks Secret Scan

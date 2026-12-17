@@ -19,6 +19,34 @@ export class VerifyDeviceOtpDto {
   deviceModel?: string;
 }
 
+export class RequestDeviceOtpDto {
+  @IsString()
+  @IsNotEmpty()
+  identifier: string;
+
+  @IsString()
+  @IsNotEmpty()
+  password: string;
+
+  @IsString()
+  @IsNotEmpty()
+  deviceId: string;
+
+  @IsString()
+  @IsOptional()
+  deviceModel?: string;
+}
+
+export class ClaimDeviceAuthDto {
+  @IsString()
+  @IsNotEmpty()
+  requestId: string;
+
+  @IsString()
+  @IsNotEmpty()
+  deviceId: string;
+}
+
 export class ApproveDeviceDto {
   @IsString()
   @IsNotEmpty()

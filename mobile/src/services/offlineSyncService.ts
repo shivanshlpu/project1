@@ -3,6 +3,10 @@ import { sqliteQueue } from './sqliteQueue';
 export class OfflineSyncService {
   
   static async pushPendingQueue(apiBaseUrl: string, token: string) {
+    if (!token) {
+      return { message: 'Missing auth token', count: 0 };
+    }
+    await sqliteQueue.hydrate();
     const unsynced = sqliteQueue.getUnsyncedDrafts();
     if (unsynced.length === 0) {
       return { message: 'No drafts pending sync', count: 0 };
@@ -42,7 +46,7 @@ export class OfflineSyncService {
       ];
 
       sqliteQueue.markDraftsAsSynced(allSynced);
-      sqliteQueue.lastSyncTimestamp = result.server_timestamp;
+      await sqliteQueue.setLastSyncTimestamp(result.server_timestamp);
 
       return {
         message: 'Sync pushed successfully',
@@ -55,8 +59,11 @@ export class OfflineSyncService {
     }
   }
 
-  
   static async pullLatestCaches(apiBaseUrl: string, token: string) {
+    if (!token) {
+      return { success: false, error: 'Missing auth token' };
+    }
+    await sqliteQueue.hydrate();
     try {
       const sinceParam = sqliteQueue.lastSyncTimestamp
         ? `?since=${encodeURIComponent(sqliteQueue.lastSyncTimestamp)}`
@@ -72,9 +79,9 @@ export class OfflineSyncService {
       }
 
       const data = await response.json();
-      if (data.tasks) sqliteQueue.cachedTasks = data.tasks;
-      if (data.doctors) sqliteQueue.cachedDoctors = data.doctors;
-      sqliteQueue.lastSyncTimestamp = data.server_timestamp;
+      if (data.tasks) await sqliteQueue.setCachedTasks(data.tasks);
+      if (data.doctors) await sqliteQueue.setCachedDoctors(data.doctors);
+      await sqliteQueue.setLastSyncTimestamp(data.server_timestamp);
 
       return {
         success: true,

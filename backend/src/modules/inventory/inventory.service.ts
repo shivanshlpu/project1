@@ -1905,9 +1905,13 @@ export class InventoryService {
     return list.sort((a, b) => new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime());
   }
 
-  async getStockageRequestById(id: string): Promise<StockageSubmissionRequest> {
+  async getStockageRequestById(id: string, user?: any): Promise<StockageSubmissionRequest> {
     const req = this.db.stockageSubmissionRequests.find((r) => r.id === id);
     if (!req) throw new NotFoundException('Stockage request not found');
+    const isAdmin = user && ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(user.role);
+    if (user && !isAdmin && req.mr_id !== user.id) {
+      throw new ForbiddenException('Access denied: You can only view your own stockage submission requests.');
+    }
     return req;
   }
 

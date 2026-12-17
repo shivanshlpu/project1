@@ -602,5 +602,4 @@ ALTER TABLE public.route_change_requests ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Service role full access on route_change_requests" ON public.route_change_requests;
 CREATE POLICY "Service role full access on route_change_requests" ON public.route_change_requests FOR ALL TO service_role USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS "Public access on route_change_requests" ON public.route_change_requests;
-CREATE POLICY "Public access on route_change_requests" ON public.route_change_requests FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 

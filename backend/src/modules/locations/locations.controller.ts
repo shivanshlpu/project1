@@ -31,6 +31,7 @@ export class LocationsController {
   }
 
   @Get('recent')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'MANAGER')
   async getRecentUnreadLocations() {
     return this.locationsService.getRecentUnreadLocations();
   }
@@ -60,12 +61,14 @@ export class LocationsController {
   }
 
   @Post(':id/acknowledge')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'MANAGER')
   @HttpCode(HttpStatus.OK)
   async acknowledgeLocation(@Param('id') id: string) {
     return this.locationsService.acknowledgeLocation(id);
   }
 
   @Post('acknowledge-all')
+  @Roles('SUPER_ADMIN', 'ADMIN', 'MANAGER')
   @HttpCode(HttpStatus.OK)
   async acknowledgeAllLocations() {
     return this.locationsService.acknowledgeAllLocations();

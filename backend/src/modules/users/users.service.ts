@@ -20,6 +20,15 @@ import {
 export class UsersService {
   constructor(private readonly db: DatabaseService) {}
 
+  private revokeUserRefreshTokens(userId: string): void {
+    for (const [rt, session] of this.db.refreshTokens.entries()) {
+      if (session.userId === userId) {
+        this.db.refreshTokens.delete(rt);
+      }
+    }
+    this.db.fcmTokens.delete(userId);
+  }
+
   async getUsers(filter: UserFilterDto) {
     return this.db.users
       .filter((u) => !u.deleted_at)
@@ -186,11 +195,27 @@ export class UsersService {
     if (!user) throw new NotFoundException('User not found');
 
     // Role Hierarchy & Privilege Escalation Prevention (SEC-VULN-001)
+    if (currentUser && currentUser.role !== 'SUPER_ADMIN') {
+      if (user.role === 'SUPER_ADMIN') {
+        throw new ForbiddenException('Access denied: Only SUPER_ADMIN can modify SUPER_ADMIN accounts.');
+      }
+      if (currentUser.role === 'MANAGER') {
+        if (user.role !== 'MR') {
+          throw new ForbiddenException('Access denied: Managers can only modify MR accounts.');
+        }
+        if (dto.status && currentUser.id === id) {
+          throw new ForbiddenException('Access denied: Managers cannot change their own account status.');
+        }
+      }
+    }
+
     if (dto.role) {
       if (currentUser && currentUser.role !== 'SUPER_ADMIN') {
         if (currentUser.role === 'ADMIN') {
-          if (dto.role === 'SUPER_ADMIN' || user.role === 'SUPER_ADMIN') {
-            throw new ForbiddenException('Access denied: Admins cannot assign SUPER_ADMIN role or modify SUPER_ADMIN accounts.');
+          if (dto.role === 'SUPER_ADMIN' || dto.role === 'ADMIN' || user.role === 'ADMIN') {
+            throw new ForbiddenException(
+              'Access denied: Admins cannot assign ADMIN/SUPER_ADMIN roles or modify ADMIN/SUPER_ADMIN roles.',
+            );
           }
         } else {
           throw new ForbiddenException('Access denied: Only Administrators can modify user roles.');
@@ -201,10 +226,20 @@ export class UsersService {
 
     // Secure Password Modification Check (SEC-VULN-001)
     if (dto.password && dto.password.trim()) {
-      if (currentUser && currentUser.id !== id && currentUser.role !== 'SUPER_ADMIN') {
+      if (currentUser && currentUser.id === id) {
+        if (!dto.current_password || !dto.current_password.trim()) {
+          throw new BadRequestException('Current password is required to change your password.');
+        }
+        const matchesCurrent = user.password_hash
+          ? await bcrypt.compare(dto.current_password.trim(), user.password_hash)
+          : false;
+        if (!matchesCurrent) {
+          throw new ForbiddenException('Current password is incorrect.');
+        }
+      } else if (currentUser && currentUser.role !== 'SUPER_ADMIN') {
         if (currentUser.role === 'ADMIN') {
-          if (user.role === 'SUPER_ADMIN') {
-            throw new ForbiddenException('Access denied: Admins cannot reset password for SUPER_ADMIN.');
+          if (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN') {
+            throw new ForbiddenException('Access denied: Admins cannot reset password for ADMIN or SUPER_ADMIN accounts.');
           }
         } else {
           throw new ForbiddenException('Access denied: You do not have permission to reset passwords for other accounts.');
@@ -308,13 +343,21 @@ export class UsersService {
     return userWithoutPassword;
   }
 
-  async deleteUser(id: string) {
+  async deleteUser(id: string, currentUser?: any) {
     const userIndex = this.db.users.findIndex((u) => u.id === id);
     if (userIndex === -1) {
       throw new NotFoundException(`User with ID ${id} not found`);
     }
 
     const deletedUser = this.db.users[userIndex];
+    if (currentUser && currentUser.role !== 'SUPER_ADMIN') {
+      if (deletedUser.role === 'SUPER_ADMIN' || deletedUser.role === 'ADMIN') {
+        throw new ForbiddenException('Access denied: Only SUPER_ADMIN can delete ADMIN or SUPER_ADMIN accounts.');
+      }
+      if (currentUser.id === id) {
+        throw new ForbiddenException('Access denied: You cannot delete your own account.');
+      }
+    }
     this.db.users = this.db.users.filter((u) => u.id !== id);
 
     // Reset manager reference if this user was a manager
@@ -363,6 +406,7 @@ export class UsersService {
     this.db.tourPlans = this.db.tourPlans.filter((tp) => tp.mr_id !== id);
     this.db.monthlyTourPlans = this.db.monthlyTourPlans.filter((mtp) => mtp.mr_id !== id);
     this.db.deviceAuthorizations = this.db.deviceAuthorizations.filter((da) => da.user_id !== id);
+    this.revokeUserRefreshTokens(id);
     this.db.rewardClaims = this.db.rewardClaims.filter((rc) => rc.mr_id !== id);
     this.db.notifications = this.db.notifications.filter((n) => n.user_id !== id);
 
@@ -392,18 +436,38 @@ export class UsersService {
     };
   }
 
-  async deactivateUser(id: string) {
+  async deactivateUser(id: string, currentUser?: any) {
     const user = this.db.users.find((u) => u.id === id && !u.deleted_at);
     if (!user) throw new NotFoundException('User not found');
 
+    if (currentUser && currentUser.role !== 'SUPER_ADMIN') {
+      if (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN') {
+        throw new ForbiddenException('Access denied: Only SUPER_ADMIN can deactivate ADMIN or SUPER_ADMIN accounts.');
+      }
+    }
+
     user.status = 'INACTIVE';
+    user.logged_out = true;
     user.deleted_at = new Date().toISOString(); // Soft-delete per Section 2
+    this.revokeUserRefreshTokens(user.id);
+    this.db.persistToDisk();
+    if (this.db.supabase?.isConnected) {
+      await this.db.supabase.upsertUser({
+        id: user.id,
+        email: user.email,
+        status: 'SUSPENDED',
+      });
+    }
     return { message: 'User deactivated and soft-deleted successfully' };
   }
 
-  async assignManager(id: string, dto: AssignManagerDto) {
+  async assignManager(id: string, dto: AssignManagerDto, currentUser?: any) {
     const user = this.db.users.find((u) => u.id === id && !u.deleted_at);
     if (!user) throw new NotFoundException('User not found');
+
+    if (currentUser && currentUser.role !== 'SUPER_ADMIN' && user.role === 'SUPER_ADMIN') {
+      throw new ForbiddenException('Access denied: Only SUPER_ADMIN can reassign SUPER_ADMIN accounts.');
+    }
 
     const manager = this.db.users.find(
       (u) => u.id === dto.manager_id && u.role === 'MANAGER' && !u.deleted_at,
@@ -411,12 +475,22 @@ export class UsersService {
     if (!manager) throw new NotFoundException('Manager user not found');
 
     user.manager_id = dto.manager_id;
+    this.db.persistToDisk();
     return { message: 'Manager assigned successfully', user_id: id, manager_id: dto.manager_id };
   }
 
-  async assignTerritory(id: string, dto: AssignTerritoryDto) {
+  async assignTerritory(id: string, dto: AssignTerritoryDto, currentUser?: any) {
     const user = this.db.users.find((u) => u.id === id && !u.deleted_at);
     if (!user) throw new NotFoundException('User not found');
+
+    if (currentUser && currentUser.role !== 'SUPER_ADMIN') {
+      if (user.role === 'SUPER_ADMIN') {
+        throw new ForbiddenException('Access denied: Only SUPER_ADMIN can update SUPER_ADMIN territory.');
+      }
+      if (currentUser.role === 'MANAGER' && user.role !== 'MR') {
+        throw new ForbiddenException('Access denied: Managers can only assign territories to MR accounts.');
+      }
+    }
 
     user.area_id = dto.area_id;
     if (dto.region_id) user.region_id = dto.region_id;
@@ -430,6 +504,7 @@ export class UsersService {
       });
     }
 
+    this.db.persistToDisk();
     return { message: 'Territory assigned successfully', user_id: id, area_id: dto.area_id };
   }
 
@@ -453,10 +528,11 @@ export class UsersService {
     user.requires_device_otp_on_login = true;
     user.logged_out = true;
 
-    // Invalidate any pending or stored device authorizations for this employee
+    // Invalidate any pending or stored device authorizations and refresh tokens for this employee
     this.db.deviceAuthorizations = this.db.deviceAuthorizations.filter(
       (r) => r.user_id !== user.id,
     );
+    this.revokeUserRefreshTokens(user.id);
 
     this.db.persistToDisk();
 

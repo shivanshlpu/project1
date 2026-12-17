@@ -261,6 +261,7 @@ export class TerritoriesService {
     batchId: string,
     locationId: string,
     action: 'ASSIGN' | 'REMOVE' = 'ASSIGN',
+    user?: any,
   ): Promise<any> {
     const batch = this.db.routeBatches.find((b) => b.id === batchId || b.batch_code === batchId);
     if (!batch) throw new NotFoundException('Route Batch not found');
@@ -268,6 +269,34 @@ export class TerritoriesService {
     const location = (this.db.savedLocations || []).find((l) => l.id === locationId);
     const doc = (this.db.doctors || []).find((d) => d.id === locationId);
     if (!location && !doc) throw new NotFoundException('Location not found');
+
+    if (user?.role === 'MR') {
+      const userId = user.id || user.sub;
+      const dbUser = this.db.users.find((u) => u.id === userId) || user;
+      const userHq = (dbUser.hq_id || dbUser.area_id || '').toLowerCase().trim();
+      const userHqCode = (dbUser.hq_code || dbUser.zone_id || '').toLowerCase().trim();
+      const batchHq = (batch.hq_id || '').toLowerCase().trim();
+      const batchHqCode = (batch.hq_code || '').toLowerCase().trim();
+      const matchesBatchHq =
+        batch.mr_id === userId ||
+        (userHq && batchHq === userHq) ||
+        (userHqCode && batchHqCode === userHqCode);
+      if (!matchesBatchHq) {
+        throw new ForbiddenException('Access denied: You can only update route batches within your assigned HQ territory.');
+      }
+
+      const creatorId = location?.created_by || doc?.created_by;
+      const creator = creatorId ? this.db.users.find((u) => u.id === creatorId) : undefined;
+      const creatorHq = (creator?.hq_id || creator?.area_id || '').toLowerCase().trim();
+      const matchesLocOwner =
+        creatorId === userId ||
+        location?.assigned_mr_id === userId ||
+        doc?.assigned_mr_id === userId ||
+        (userHq && creatorHq === userHq);
+      if (!matchesLocOwner) {
+        throw new ForbiddenException('Access denied: You can only assign or remove locations belonging to your HQ.');
+      }
+    }
 
     if (!batch.location_ids) batch.location_ids = [];
 

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import L from 'leaflet';
+import { escapeHtml } from '../utils/htmlSanitizer';
 import {
   Crosshair,
   MapPin,
@@ -123,11 +124,11 @@ export const LiveGeofenceMap: React.FC<LiveGeofenceMapProps> = ({ lang = 'en' })
       const clinicMarker = L.marker([primaryLoc.latitude, primaryLoc.longitude], { icon: clinicIcon });
       clinicMarker.bindPopup(`
         <div style="font-family:sans-serif;min-width:180px;">
-          <strong style="color:#0F172A;font-size:13px;">${primaryLoc.clinic || primaryLoc.name}</strong>
-          <p style="margin:3px 0;font-size:11px;color:#475569;">${primaryLoc.name}</p>
-          <p style="margin:2px 0;font-size:11px;color:#64748B;">${primaryLoc.address}</p>
+          <strong style="color:#0F172A;font-size:13px;">${escapeHtml(primaryLoc.clinic || primaryLoc.name)}</strong>
+          <p style="margin:3px 0;font-size:11px;color:#475569;">${escapeHtml(primaryLoc.name)}</p>
+          <p style="margin:2px 0;font-size:11px;color:#64748B;">${escapeHtml(primaryLoc.address)}</p>
           <div style="margin-top:6px;font-size:10px;font-weight:700;color:#0F8B5A;background:#DCFCE7;padding:2px 6px;border-radius:4px;display:inline-block;">
-            Geofence Perimeter: ${primaryLoc.geofence_radius_m || 20}m
+            Geofence Perimeter: ${escapeHtml(primaryLoc.geofence_radius_m || 20)}m
           </div>
         </div>
       `);
@@ -181,9 +182,9 @@ export const LiveGeofenceMap: React.FC<LiveGeofenceMapProps> = ({ lang = 'en' })
     const mrMarker = L.marker([activeMR.lat, activeMR.lng], { icon: mrIcon });
     mrMarker.bindPopup(`
       <div style="font-family:sans-serif;min-width:180px;">
-        <strong style="color:#0F172A;font-size:13px;">${activeMR.name}</strong>
+        <strong style="color:#0F172A;font-size:13px;">${escapeHtml(activeMR.name)}</strong>
         <p style="margin:2px 0;font-size:11px;color:#166534;font-weight:700;">On-Site Active</p>
-        <p style="margin:2px 0;font-size:11px;color:#64748B;">GPS Accuracy: ±${activeMR.accuracyM}m</p>
+        <p style="margin:2px 0;font-size:11px;color:#64748B;">GPS Accuracy: ±${escapeHtml(activeMR.accuracyM)}m</p>
         <p style="margin:2px 0;font-size:11px;color:#64748B;">Status: Live in Field</p>
       </div>
     `);
@@ -213,7 +214,7 @@ export const LiveGeofenceMap: React.FC<LiveGeofenceMapProps> = ({ lang = 'en' })
         popupAnchor: [0, -30],
       });
       const m = L.marker([oc.latitude, oc.longitude], { icon: otherIcon });
-      m.bindPopup(`<strong>${oc.name}</strong><br/><span style="font-size:11px;color:#64748B;">${oc.clinic || oc.address}</span>`);
+      m.bindPopup(`<strong>${escapeHtml(oc.name)}</strong><br/><span style="font-size:11px;color:#64748B;">${escapeHtml(oc.clinic || oc.address)}</span>`);
       layersGroupRef.current?.addLayer(m);
     });
   };

@@ -993,6 +993,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const res = await resilientFetch(`/users/${userId}`, {
         method: 'PATCH',
         body: JSON.stringify({
+          current_password: currentPassword,
           password: newPassword.trim(),
         }),
       });

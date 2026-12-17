@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { escapeHtml } from '../utils/htmlSanitizer';
 import {
   Clock,
   Calendar,
@@ -108,13 +109,13 @@ export const AdminAttendanceView: React.FC = () => {
 
     const rowsHtml = list.map((r, idx) => `
       <tr style="border-bottom: 1px solid #E2E8F0; background: ${idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC'};">
-        <td style="padding: 8px 10px; font-weight: 600;">${formatDateDDMMYYYY(r.date)}</td>
-        <td style="padding: 8px 10px; font-weight: 700; color: #1A3C6E;">${r.user_name || 'Representative'}</td>
-        <td style="padding: 8px 10px;">${r.check_in_at ? new Date(r.check_in_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '—'}</td>
-        <td style="padding: 8px 10px;">${r.check_out_at ? new Date(r.check_out_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Active'}</td>
-        <td style="padding: 8px 10px; font-size: 11px; color: #475569;">${r.check_in_location_name || 'Geofenced Location'}</td>
-        <td style="padding: 8px 10px; font-weight: 600;">${r.working_hours ? `${r.working_hours.toFixed(1)} hrs` : r.total_working_hours ? `${r.total_working_hours.toFixed(1)} hrs` : 'In Shift'}</td>
-        <td style="padding: 8px 10px;"><span style="color: ${r.status === 'ON_TIME' || r.status === 'COMPLETED' ? '#166534' : r.status === 'LATE' ? '#D97706' : '#2563EB'}; font-weight: 700;">${r.status || 'VERIFIED'}</span></td>
+        <td style="padding: 8px 10px; font-weight: 600;">${escapeHtml(formatDateDDMMYYYY(r.date))}</td>
+        <td style="padding: 8px 10px; font-weight: 700; color: #1A3C6E;">${escapeHtml(r.user_name || 'Representative')}</td>
+        <td style="padding: 8px 10px;">${r.check_in_at ? escapeHtml(new Date(r.check_in_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })) : '—'}</td>
+        <td style="padding: 8px 10px;">${r.check_out_at ? escapeHtml(new Date(r.check_out_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })) : 'Active'}</td>
+        <td style="padding: 8px 10px; font-size: 11px; color: #475569;">${escapeHtml(r.check_in_location_name || 'Geofenced Location')}</td>
+        <td style="padding: 8px 10px; font-weight: 600;">${r.working_hours ? `${escapeHtml(r.working_hours.toFixed(1))} hrs` : r.total_working_hours ? `${escapeHtml(r.total_working_hours.toFixed(1))} hrs` : 'In Shift'}</td>
+        <td style="padding: 8px 10px;"><span style="color: ${r.status === 'ON_TIME' || r.status === 'COMPLETED' ? '#166534' : r.status === 'LATE' ? '#D97706' : '#2563EB'}; font-weight: 700;">${escapeHtml(r.status || 'VERIFIED')}</span></td>
       </tr>
     `).join('');
 
@@ -122,7 +123,7 @@ export const AdminAttendanceView: React.FC = () => {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Field Attendance & Punch Log Report - ${startFmt} to ${endFmt}</title>
+        <title>Field Attendance &amp; Punch Log Report - ${escapeHtml(startFmt)} to ${escapeHtml(endFmt)}</title>
         <style>
           @page { size: A4 landscape; margin: 12mm; }
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0F172A; padding: 12px; font-size: 12px; }
@@ -148,7 +149,7 @@ export const AdminAttendanceView: React.FC = () => {
 
         <div class="meta-box">
           <div><strong>Total Shifts Logged:</strong> ${list.length}</div>
-          <div><strong>Employee Scope:</strong> ${pdfSelectedMr === 'ALL' ? 'All Field Representatives' : pdfSelectedMr}</div>
+          <div><strong>Employee Scope:</strong> ${escapeHtml(pdfSelectedMr === 'ALL' ? 'All Field Representatives' : pdfSelectedMr)}</div>
           <div><strong>On-Time Verified:</strong> ${list.filter(r => r.status === 'ON_TIME' || r.status === 'COMPLETED').length}</div>
           <div><strong>Late Check-ins:</strong> ${list.filter(r => r.status === 'LATE').length}</div>
         </div>

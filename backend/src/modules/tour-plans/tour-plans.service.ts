@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
   OnModuleInit,
 } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
@@ -407,6 +408,24 @@ export class TourPlansService implements OnModuleInit {
       (tp) => tp.mr_id === userId && tp.month === dto.month,
     );
 
+    if (existing) {
+      const existingStatus = (existing.status || '').toUpperCase();
+      if (existingStatus === 'APPROVED') {
+        throw new BadRequestException(
+          'This Monthly Tour Plan is already APPROVED and locked. Submit a Route Change Request instead of overwriting it.',
+        );
+      }
+      if (existingStatus !== 'REJECTED') {
+        const submissionTime = new Date(existing.submitted_at || Date.now()).getTime();
+        const elapsedHours = (Date.now() - submissionTime) / (1000 * 60 * 60);
+        if (elapsedHours > 24) {
+          throw new BadRequestException(
+            `The 24-Hour Edit Window has expired (${Math.floor(elapsedHours)} hours since submission). Tour Plans cannot be overwritten after 24 hours.`,
+          );
+        }
+      }
+    }
+
     const items: MonthlyTpItem[] = dto.entries.map((e) => {
       let effectiveHqId = user.hq_id || e.hq_id;
       let effectiveHqName = user.hq_name || e.hq_name;
@@ -421,9 +440,12 @@ export class TourPlansService implements OnModuleInit {
     });
 
     if (existing) {
+      const wasRejected = (existing.status || '').toUpperCase() === 'REJECTED';
       existing.entries = items;
       existing.status = 'SUBMITTED';
-      existing.submitted_at = new Date().toISOString();
+      if (!existing.submitted_at || wasRejected) {
+        existing.submitted_at = new Date().toISOString();
+      }
       existing.remarks = dto.remarks || existing.remarks;
 
       await this.db.persistMonthlyTourPlan(existing);
@@ -488,6 +510,9 @@ export class TourPlansService implements OnModuleInit {
     if (plan) {
       const existingIdx = plan.entries.findIndex((e) => e.date === dto.date);
       if (existingIdx >= 0) {
+        if ((plan.entries[existingIdx].reimbursement_status || '').toUpperCase() === 'APPROVED') {
+          throw new BadRequestException('Cannot overwrite an already approved visit entry. Submit a Route Change Request.');
+        }
         const submissionTime = new Date(plan.submitted_at || Date.now()).getTime();
         const elapsedHours = (Date.now() - submissionTime) / (1000 * 60 * 60);
         if (elapsedHours > 24) {
@@ -498,7 +523,6 @@ export class TourPlansService implements OnModuleInit {
         plan.entries[existingIdx] = newItem;
       } else {
         plan.entries.push(newItem);
-        plan.submitted_at = new Date().toISOString();
       }
 
       // Ensure parent plan status reflects pending review when a new/updated entry is pending
@@ -678,9 +702,13 @@ export class TourPlansService implements OnModuleInit {
       .sort((a, b) => b.month.localeCompare(a.month));
   }
 
-  async getTourPlanById(id: string): Promise<MonthlyTourPlan> {
+  async getTourPlanById(id: string, user?: any): Promise<MonthlyTourPlan> {
     const plan = this.db.monthlyTourPlans.find((tp) => tp.id === id);
     if (!plan) throw new NotFoundException('Tour Plan not found');
+    const isAdmin = user && ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(user.role);
+    if (user && !isAdmin && plan.mr_id !== user.id) {
+      throw new ForbiddenException('Access denied: You can only view your own tour plans.');
+    }
     return plan;
   }
 
@@ -1208,6 +1236,11 @@ export class TourPlansService implements OnModuleInit {
   async submitRouteChangeRequest(user: any, dto: CreateRouteChangeRequestDto): Promise<RouteChangeRequest> {
     const plan = this.db.monthlyTourPlans.find((tp) => tp.id === dto.tour_plan_id);
     if (!plan) throw new NotFoundException('Tour Plan not found');
+
+    const isAdmin = ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(user?.role);
+    if (!isAdmin && plan.mr_id !== user?.id) {
+      throw new ForbiddenException('Access denied: You can only submit route changes for your own tour plan.');
+    }
 
     const entry = plan.entries.find((e) => e.id === dto.tour_plan_item_id || e.date === dto.date);
     if (!entry) throw new NotFoundException('Tour Plan date entry not found');

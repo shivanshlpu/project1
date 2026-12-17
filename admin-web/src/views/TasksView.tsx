@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { escapeHtml } from '../utils/htmlSanitizer';
 import L from 'leaflet';
 import {
   MapPin,
@@ -526,14 +527,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
       const popupHtml = `
         <div style="font-family:sans-serif;min-width:210px;padding:4px 2px;">
-          <div style="font-weight:800;font-size:13.5px;color:#0F172A;margin-bottom:2px;">${loc.clinic || loc.name}</div>
-          <div style="font-size:11.5px;color:#0F8B5A;font-weight:600;">${loc.doctor_name ? 'Dr. ' + loc.doctor_name : loc.specialization || ''}</div>
-          <div style="font-size:11px;color:#64748B;margin-top:4px;line-height:1.3;">${loc.address}</div>
+          <div style="font-weight:800;font-size:13.5px;color:#0F172A;margin-bottom:2px;">${escapeHtml(loc.clinic || loc.name)}</div>
+          <div style="font-size:11.5px;color:#0F8B5A;font-weight:600;">${loc.doctor_name ? 'Dr. ' + escapeHtml(loc.doctor_name) : escapeHtml(loc.specialization || '')}</div>
+          <div style="font-size:11px;color:#64748B;margin-top:4px;line-height:1.3;">${escapeHtml(loc.address)}</div>
           <div style="font-size:11px;color:#0F8B5A;font-weight:700;margin-top:4px;display:flex;align-items:center;gap:4px;">
-            📍 Marked by: ${loc.created_by_name || 'Field Representative'}
+            📍 Marked by: ${escapeHtml(loc.created_by_name || 'Field Representative')}
           </div>
           <div style="margin-top:8px;padding-top:6px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:10px;font-weight:700;background:#EFF6FF;color:#1A3C6E;padding:2px 6px;border-radius:4px;">${loc.category || 'CLINIC'}</span>
+            <span style="font-size:10px;font-weight:700;background:#EFF6FF;color:#1A3C6E;padding:2px 6px;border-radius:4px;">${escapeHtml(loc.category || 'CLINIC')}</span>
             <span style="font-size:10.5px;color:#64748B;font-weight:600;">Saved Point of Care</span>
           </div>
         </div>
@@ -604,19 +605,20 @@ export const TasksView: React.FC<TasksViewProps> = ({
       });
 
       const m = L.marker([loc.latitude, loc.longitude], { icon }).addTo(modalSavedLocationsLayerRef.current!);
+      const safeLocId = String(loc.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
       m.bindPopup(`
         <div style="font-family:system-ui,sans-serif;min-width:220px;padding:4px 2px;">
           <div style="display:flex;align-items:center;gap:6px;">
-            <span style="font-size:9.5px;font-weight:800;padding:2px 6px;border-radius:4px;background:#1A3C6E;color:#FFFFFF;">${loc.category || 'POINT OF CARE'}</span>
+            <span style="font-size:9.5px;font-weight:800;padding:2px 6px;border-radius:4px;background:#1A3C6E;color:#FFFFFF;">${escapeHtml(loc.category || 'POINT OF CARE')}</span>
             <span style="font-size:10px;color:#10B981;font-weight:700;">Verified Saved Location</span>
           </div>
-          <div style="font-weight:800;font-size:13px;color:#0F172A;margin-top:4px;line-height:1.25;">${loc.clinic || loc.name}</div>
-          <div style="font-size:11px;color:#0369A1;font-weight:600;margin-top:2px;">${loc.name} (${loc.specialization || 'Healthcare Provider'})</div>
-          <div style="font-size:10.5px;color:#64748B;margin-top:3px;">${loc.address}</div>
+          <div style="font-weight:800;font-size:13px;color:#0F172A;margin-top:4px;line-height:1.25;">${escapeHtml(loc.clinic || loc.name)}</div>
+          <div style="font-size:11px;color:#0369A1;font-weight:600;margin-top:2px;">${escapeHtml(loc.name)} (${escapeHtml(loc.specialization || 'Healthcare Provider')})</div>
+          <div style="font-size:10.5px;color:#64748B;margin-top:3px;">${escapeHtml(loc.address)}</div>
           <div style="margin-top:8px;padding-top:6px;border-top:1px solid #E2E8F0;">
             <button
               type="button"
-              onclick="window.__selectModalLocation('${loc.id}')"
+              onclick="window.__selectModalLocation('${safeLocId}')"
               style="width:100%;padding:6px 12px;background:#1A3C6E;color:#FFFFFF;border:none;border-radius:6px;font-size:11.5px;font-weight:700;cursor:pointer;"
             >
               Use This Saved Location

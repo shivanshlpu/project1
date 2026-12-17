@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { escapeHtml } from '../utils/htmlSanitizer';
 import L from 'leaflet';
 import {
   MapPin,
@@ -368,19 +369,19 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
         marker.bindPopup(`
           <div style="font-family:sans-serif;min-width:210px;padding:2px;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
-              <strong style="font-size:13px;color:#0F172A;line-height:1.2;">${loc.name}</strong>
-              <span style="font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background:${badgeBg};color:${badgeText};">${loc.category === 'PHARMACY' ? 'CHEMIST' : (loc.category || 'CLINIC')}</span>
+              <strong style="font-size:13px;color:#0F172A;line-height:1.2;">${escapeHtml(loc.name)}</strong>
+              <span style="font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background:${badgeBg};color:${badgeText};">${loc.category === 'PHARMACY' ? 'CHEMIST' : escapeHtml(loc.category || 'CLINIC')}</span>
             </div>
-            <p style="margin:2px 0 4px;font-size:11px;color:#475569;">${loc.clinic}</p>
-            <p style="margin:2px 0 6px;font-size:11px;color:#64748B;">${loc.address || ''}</p>
+            <p style="margin:2px 0 4px;font-size:11px;color:#475569;">${escapeHtml(loc.clinic)}</p>
+            <p style="margin:2px 0 6px;font-size:11px;color:#64748B;">${escapeHtml(loc.address || '')}</p>
             <div style="background:#F8FAFC;padding:6px 8px;border-radius:6px;border:1px solid #E2E8F0;font-size:11px;">
               <span style="color:#64748B;font-size:10px;">Attribution:</span><br/>
-              <strong style="color:${loc.created_by_role === 'MR' ? '#0F8B5A' : '#1A3C6E'};">${loc.created_by_name || (loc.created_by_role === 'MR' ? 'Field MR' : 'System Admin')}</strong>
+              <strong style="color:${loc.created_by_role === 'MR' ? '#0F8B5A' : '#1A3C6E'};">${escapeHtml(loc.created_by_name || (loc.created_by_role === 'MR' ? 'Field MR' : 'System Admin'))}</strong>
               <span style="font-size:10px;color:#94A3B8;"> • ${loc.created_by_role === 'MR' ? 'MR Discovery' : 'Owner Defined'}</span>
             </div>
             <div style="display:flex;gap:6px;margin-top:8px;padding-top:6px;border-top:1px solid #E2E8F0;">
-              <button class="popup-edit-btn" data-id="${loc.id}" style="flex:1;padding:4px 8px;font-size:11px;background:#F1F5F9;color:#1E293B;border:1px solid #CBD5E1;border-radius:4px;cursor:pointer;font-weight:600;display:flex;align-items:center;justify-content:center;gap:4px;">✏️ Edit</button>
-              <button class="popup-del-btn" data-id="${loc.id}" data-name="${loc.clinic || loc.name}" style="flex:1;padding:4px 8px;font-size:11px;background:#FEF2F2;color:#DC2626;border:1px solid #FECACA;border-radius:4px;cursor:pointer;font-weight:600;display:flex;align-items:center;justify-content:center;gap:4px;">🗑️ Delete</button>
+              <button class="popup-edit-btn" data-id="${escapeHtml(loc.id)}" style="flex:1;padding:4px 8px;font-size:11px;background:#F1F5F9;color:#1E293B;border:1px solid #CBD5E1;border-radius:4px;cursor:pointer;font-weight:600;display:flex;align-items:center;justify-content:center;gap:4px;">✏️ Edit</button>
+              <button class="popup-del-btn" data-id="${escapeHtml(loc.id)}" data-name="${escapeHtml(loc.clinic || loc.name)}" style="flex:1;padding:4px 8px;font-size:11px;background:#FEF2F2;color:#DC2626;border:1px solid #FECACA;border-radius:4px;cursor:pointer;font-weight:600;display:flex;align-items:center;justify-content:center;gap:4px;">🗑️ Delete</button>
             </div>
           </div>
         `);

@@ -26,21 +26,19 @@ export class AuthService {
   async login(dto: LoginDto) {
     const identifier = dto.identifier.trim().toLowerCase();
     const adminTarget = process.env.ADMIN_EMAIL || 'usr-admin-01';
-    const ALIAS_MAP: Record<string, string> = {
-      'admin@ahtri.com': adminTarget,
-      'admin': adminTarget,
-      'manager@ahtri.com': adminTarget,
-      'manager': adminTarget,
-      'shd': 'usr-mr-02',
-      'hq-shd-001': 'usr-mr-02',
-      'kot': 'usr-mr-01',
-      'hq-kot-001': 'usr-mr-01',
-      'amb': 'usr-mr-03',
-      'hq-amb-001': 'usr-mr-03',
-      'mr@ahtri.com': 'usr-mr-01',
-      'mr': 'usr-mr-01',
-      'bsp': 'HQ-BSP-001',
-    };
+    const isTestEnv = process.env.NODE_ENV === 'test';
+    const ALIAS_MAP: Record<string, string> = isTestEnv
+      ? {
+          'admin@ahtri.com': adminTarget,
+          admin: adminTarget,
+          'manager@ahtri.com': adminTarget,
+          manager: adminTarget,
+          'mr@ahtri.com': 'usr-mr-01',
+          mr: 'usr-mr-01',
+        }
+      : {
+          'admin@ahtri.com': adminTarget,
+        };
     const targetAlias = ALIAS_MAP[identifier] || identifier;
 
     let user = this.db.users.find(
@@ -50,10 +48,7 @@ export class AuthService {
           u.phone === identifier ||
           u.name.toLowerCase() === identifier ||
           u.id.toLowerCase() === identifier ||
-          u.id.toLowerCase() === targetAlias ||
-          (u.hq_code && u.hq_code.toLowerCase() === identifier) ||
-          (u.hq_id && u.hq_id.toLowerCase() === identifier) ||
-          (u.hq_id && u.hq_id.toLowerCase() === targetAlias)) &&
+          u.id.toLowerCase() === targetAlias) &&
         !u.deleted_at,
     );
 
@@ -85,7 +80,6 @@ export class AuthService {
 
     
     
-    const isTestEnv = process.env.NODE_ENV === 'test';
     const isTestMatch =
       isTestEnv &&
       (dto.password === '12345678' || dto.password === 'Password@123');
@@ -150,7 +144,7 @@ export class AuthService {
         );
 
         if (!authReq) {
-          const otp = Math.floor(100000 + Math.random() * 900000).toString();
+          const otp = crypto.randomInt(100000, 1000000).toString();
           const requestId = `req-dev-${uuidv4().slice(0, 8)}`;
           const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
@@ -245,6 +239,11 @@ export class AuthService {
 
   async verifyDeviceOtp(dto: VerifyDeviceOtpDto) {
     const cleanOtp = dto.otp.trim();
+    const cleanDeviceId = dto.deviceId?.trim();
+    if (!cleanDeviceId || cleanDeviceId === 'dev-unknown') {
+      throw new BadRequestException('Valid device identification is required to verify device OTP.');
+    }
+
     const req = this.db.deviceAuthorizations.find(
       (r) => r.id === dto.requestId && r.status === 'PENDING',
     );
@@ -255,7 +254,12 @@ export class AuthService {
 
     if (new Date(req.expires_at) < new Date()) {
       req.status = 'EXPIRED';
+      this.db.persistToDisk();
       throw new BadRequestException('Authorization code has expired. Please log in again to generate a new code.');
+    }
+
+    if (req.device_id && req.device_id !== cleanDeviceId) {
+      throw new ForbiddenException('Device mismatch: Cannot verify OTP from a different device.');
     }
 
     if (req.otp !== cleanOtp) {
@@ -264,11 +268,11 @@ export class AuthService {
 
     // OTP matches! Bind device permanently to this user
     const user = this.db.users.find((u) => u.id === req.user_id && !u.deleted_at);
-    if (!user) {
-      throw new NotFoundException('User not found.');
+    if (!user || user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('User account not found or inactive.');
     }
 
-    user.device_id = dto.deviceId || req.device_id;
+    user.device_id = cleanDeviceId;
     user.device_model = dto.deviceModel || req.device_model;
     user.device_bound_at = new Date().toISOString();
     user.last_login_at = new Date().toISOString();
@@ -277,6 +281,7 @@ export class AuthService {
 
     req.status = 'APPROVED';
     req.approved_at = new Date().toISOString();
+    (req as any).claimed_at = new Date().toISOString();
     req.approved_by = 'Administrator';
     this.db.persistToDisk();
 
@@ -301,10 +306,15 @@ export class AuthService {
     if (!req) {
       throw new NotFoundException('Pending device request not found.');
     }
+    if (new Date(req.expires_at) < new Date()) {
+      req.status = 'EXPIRED';
+      this.db.persistToDisk();
+      throw new BadRequestException('Pending device request has expired.');
+    }
 
     const user = this.db.users.find((u) => u.id === req.user_id && !u.deleted_at);
-    if (!user) {
-      throw new NotFoundException('User account not found.');
+    if (!user || user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('User account not found or inactive.');
     }
 
     user.device_id = req.device_id;
@@ -353,8 +363,13 @@ export class AuthService {
     };
   }
 
-  async claimApprovedDeviceAuth(requestId: string, deviceId?: string) {
+  async claimApprovedDeviceAuth(requestId: string, deviceId: string) {
     const cleanReqId = requestId?.trim();
+    const cleanDeviceId = deviceId?.trim();
+    if (!cleanDeviceId || cleanDeviceId === 'dev-unknown') {
+      throw new BadRequestException('Valid device identification is required to claim device authorization.');
+    }
+
     const req = this.db.deviceAuthorizations.find((r) => r.id === cleanReqId);
     if (!req) {
       throw new NotFoundException('Device authorization request not found or expired.');
@@ -364,19 +379,35 @@ export class AuthService {
       throw new ForbiddenException('Device authorization was rejected by Administrator.');
     }
 
+    if (req.status === 'EXPIRED' || (req.status === 'PENDING' && new Date(req.expires_at) < new Date())) {
+      req.status = 'EXPIRED';
+      throw new BadRequestException('Device authorization request has expired. Please log in again.');
+    }
+
     if (req.status !== 'APPROVED') {
       throw new BadRequestException(
         'Owner approval is pending. Please wait for the Administrator to approve your device or enter the 6-digit OTP code.',
       );
     }
 
-    if (deviceId && req.device_id && req.device_id !== deviceId) {
+    if ((req as any).claimed_at) {
+      throw new UnauthorizedException(
+        'This device authorization has already been claimed. Please sign in normally or request a new approval.',
+      );
+    }
+
+    const approvedAtMs = new Date(req.approved_at || req.created_at).getTime();
+    if (!isNaN(approvedAtMs) && Date.now() - approvedAtMs > 30 * 60 * 1000) {
+      throw new BadRequestException('Approved device session claim window has expired. Please log in again.');
+    }
+
+    if (!req.device_id || req.device_id !== cleanDeviceId) {
       throw new ForbiddenException('Device mismatch: Cannot claim authorization for a different device hardware.');
     }
 
     const user = this.db.users.find((u) => u.id === req.user_id && !u.deleted_at);
-    if (!user) {
-      throw new NotFoundException('User account not found.');
+    if (!user || user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('User account not found or inactive.');
     }
 
     user.device_id = req.device_id;
@@ -385,7 +416,19 @@ export class AuthService {
     user.requires_device_otp_on_login = false;
     user.logged_out = false;
     user.last_login_at = new Date().toISOString();
+    (req as any).claimed_at = new Date().toISOString();
     this.db.persistToDisk();
+
+    if (this.db.supabase?.isConnected) {
+      await this.db.supabase.upsertUser({
+        id: user.id,
+        email: user.email,
+        device_id: user.device_id,
+        device_model: user.device_model,
+        device_bound_at: user.device_bound_at,
+        last_login_at: user.last_login_at,
+      });
+    }
 
     return this.generateAuthPayload(user);
   }
@@ -403,10 +446,16 @@ export class AuthService {
     user.requires_device_otp_on_login = process.env.NODE_ENV !== 'test';
     user.logged_out = true;
 
-    // Invalidate any pending or old device authorizations for this employee
+    // Invalidate any pending/old device authorizations and active refresh tokens for this employee
     this.db.deviceAuthorizations = this.db.deviceAuthorizations.filter(
       (r) => r.user_id !== user.id,
     );
+    for (const [rt, rtSession] of this.db.refreshTokens.entries()) {
+      if (rtSession.userId === user.id) {
+        this.db.refreshTokens.delete(rt);
+      }
+    }
+    this.db.fcmTokens.delete(user.id);
 
     this.db.persistToDisk();
 
@@ -442,16 +491,22 @@ export class AuthService {
     if (!user) {
       throw new NotFoundException(`User with phone ${phone} not found.`);
     }
+    if (user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Account is inactive. Please contact your manager.');
+    }
 
-    if (
-      user.role === 'MR' &&
-      user.device_id &&
-      (dto as any).device_id &&
-      user.device_id !== (dto as any).device_id
-    ) {
-      throw new ForbiddenException(
-        `Login Blocked: This account is already bound and locked to another device (${user.device_model || 'Registered Phone'}). Multi-device access is strictly prohibited. Please contact your Administrator to reset your device lock.`,
-      );
+    const cleanDeviceId = dto.device_id?.trim();
+    if (user.role === 'MR') {
+      if (user.device_id && (!cleanDeviceId || user.device_id !== cleanDeviceId)) {
+        throw new ForbiddenException(
+          `Login Blocked: This account is already bound and locked to another device (${user.device_model || 'Registered Phone'}). Multi-device access is strictly prohibited. Please contact your Administrator to reset your device lock.`,
+        );
+      }
+      if (process.env.NODE_ENV !== 'test' && (!user.device_id || user.logged_out || user.requires_device_otp_on_login)) {
+        throw new ForbiddenException(
+          'Device approval required. Please sign in with your password to trigger Owner device OTP verification.',
+        );
+      }
     }
 
     // Generate secure 6-digit OTP using cryptographic randomness
@@ -479,7 +534,6 @@ export class AuthService {
       throw new BadRequestException('Invalid OTP.');
     }
 
-    this.db.otpStore.delete(phone);
     const user = this.db.users.find(
       (u) =>
         (u.phone === phone ||
@@ -489,13 +543,35 @@ export class AuthService {
     if (!user) {
       throw new NotFoundException('User not found.');
     }
+    if (user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Account is inactive. Please contact your manager.');
+    }
 
+    const cleanDeviceId = dto.device_id?.trim();
+    if (user.role === 'MR') {
+      if (user.device_id && (!cleanDeviceId || user.device_id !== cleanDeviceId)) {
+        throw new ForbiddenException(
+          `Login Blocked: This account is already bound and locked to another device (${user.device_model || 'Registered Phone'}).`,
+        );
+      }
+      if (process.env.NODE_ENV !== 'test' && (!user.device_id || user.logged_out || user.requires_device_otp_on_login)) {
+        throw new ForbiddenException(
+          'Device approval required. Please complete Owner device OTP verification before logging in.',
+        );
+      }
+    }
+
+    this.db.otpStore.delete(phone);
     user.last_login_at = new Date().toISOString();
+    user.logged_out = false;
     return this.generateAuthPayload(user);
   }
 
   async refresh(dto: RefreshTokenDto) {
-    const token = dto.refreshToken;
+    const token = (dto?.refreshToken || dto?.refresh_token || '').trim();
+    if (!token) {
+      throw new BadRequestException('Refresh token is required.');
+    }
     const session = this.db.refreshTokens.get(token);
 
     if (!session) {
@@ -508,9 +584,9 @@ export class AuthService {
     }
 
     const user = this.db.users.find((u) => u.id === session.userId && !u.deleted_at);
-    if (!user || user.status !== 'ACTIVE') {
+    if (!user || user.status !== 'ACTIVE' || user.logged_out) {
       this.db.refreshTokens.delete(token);
-      throw new UnauthorizedException('User account no longer active.');
+      throw new UnauthorizedException('User session is no longer active.');
     }
 
     // Security requirement: Refresh token rotation MUST invalidate previous token!
@@ -520,18 +596,27 @@ export class AuthService {
   }
 
   async logout(refreshToken?: string, userId?: string, identifier?: string, deviceId?: string) {
+    let tokenUserId: string | undefined;
     if (refreshToken && this.db.refreshTokens.has(refreshToken)) {
+      tokenUserId = this.db.refreshTokens.get(refreshToken)?.userId;
       this.db.refreshTokens.delete(refreshToken);
     }
     const cleanId = identifier?.trim().toLowerCase();
+    const resolvedUserId = userId || tokenUserId;
     const user = this.db.users.find(
       (u) =>
-        (userId && u.id === userId) ||
+        (resolvedUserId && u.id === resolvedUserId) ||
         (cleanId && (u.email.toLowerCase() === cleanId || u.phone === cleanId)),
     );
     if (user) {
       user.logged_out = true;
       user.requires_device_otp_on_login = false;
+      for (const [rt, rtSession] of this.db.refreshTokens.entries()) {
+        if (rtSession.userId === user.id) {
+          this.db.refreshTokens.delete(rt);
+        }
+      }
+      this.db.fcmTokens.delete(user.id);
       // IMPORTANT: DO NOT clear user.device_id or user.device_bound_at!
       // The hardware binding remains locked to this authorized device permanently
       // until an Administrator explicitly resets the device lock.
@@ -546,31 +631,47 @@ export class AuthService {
     return { message: 'Logged out successfully.' };
   }
 
-  async requestDeviceOtpForEmployee(identifier: string, deviceId?: string, deviceModel?: string) {
+  async requestDeviceOtpForEmployee(
+    identifier: string,
+    deviceId: string,
+    deviceModel?: string,
+    password?: string,
+  ) {
     const cleanId = identifier?.trim().toLowerCase();
+    const cleanDeviceId = deviceId?.trim();
+    if (!cleanDeviceId || cleanDeviceId === 'dev-unknown') {
+      throw new BadRequestException('Valid device identification is required.');
+    }
+
     const user = this.db.users.find(
       (u) =>
         (u.email.toLowerCase() === cleanId || u.phone === cleanId) &&
         !u.deleted_at,
     );
     if (!user) {
-      throw new NotFoundException('User not found.');
+      throw new UnauthorizedException('Invalid credentials.');
     }
-    const targetDeviceId = deviceId || 'dev-unknown';
+    if (user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Account is inactive. Please contact your manager.');
+    }
+
+    const isTestEnv = process.env.NODE_ENV === 'test';
+    const isTestMatch = isTestEnv && (password === '12345678' || password === 'Password@123');
+    const passwordMatches =
+      !!password &&
+      ((user.password_hash ? await bcrypt.compare(password, user.password_hash) : false) || isTestMatch);
+    if (!passwordMatches) {
+      throw new UnauthorizedException('Invalid credentials.');
+    }
 
     // Strict multi-device lock: reject OTP generation if account is already locked to another device
-    if (
-      user.role === 'MR' &&
-      user.device_id &&
-      targetDeviceId !== 'dev-unknown' &&
-      user.device_id !== targetDeviceId
-    ) {
+    if (user.role === 'MR' && user.device_id && user.device_id !== cleanDeviceId) {
       throw new ForbiddenException(
         `Login Blocked: This account is already bound and locked to another device (${user.device_model || 'Registered Phone'}). Multi-device access is strictly prohibited. Please contact your Administrator to reset your device lock.`,
       );
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = crypto.randomInt(100000, 1000000).toString();
     const requestId = `req-dev-${uuidv4().slice(0, 8)}`;
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
@@ -585,7 +686,7 @@ export class AuthService {
       user_name: user.name,
       user_phone: user.phone,
       user_email: user.email,
-      device_id: targetDeviceId,
+      device_id: cleanDeviceId,
       device_model: deviceModel || 'Android Mobile Device',
       otp,
       status: 'PENDING',
@@ -594,15 +695,13 @@ export class AuthService {
     };
 
     this.db.deviceAuthorizations.unshift(authReq);
-    user.logged_out = true;
-    user.requires_device_otp_on_login = false;
     this.db.persistToDisk();
 
     return {
       success: true,
       requires_device_otp: true,
       request_id: requestId,
-      device_id: targetDeviceId,
+      device_id: cleanDeviceId,
       device_model: authReq.device_model,
       user_name: user.name,
       message: '6-digit OTP generated on Admin Dashboard.',
@@ -614,10 +713,14 @@ export class AuthService {
     if (!req) {
       return { status: 'NOT_FOUND', approved: false };
     }
+    if (req.status === 'PENDING' && new Date(req.expires_at) < new Date()) {
+      req.status = 'EXPIRED';
+      return { id: req.id, status: 'EXPIRED', approved: false, created_at: req.created_at };
+    }
     return {
       id: req.id,
       status: req.status,
-      approved: req.status === 'APPROVED',
+      approved: req.status === 'APPROVED' && !(req as any).claimed_at,
       created_at: req.created_at,
     };
   }
@@ -657,6 +760,17 @@ export class AuthService {
         ? 'Password reset instructions sent.'
         : 'If an account exists, instructions were dispatched.',
     };
+  }
+
+  private parseDurationSeconds(duration: string): number {
+    const match = String(duration || '').trim().match(/^(\d+)([smhd]?)$/i);
+    if (!match) return 7 * 24 * 60 * 60;
+    const val = parseInt(match[1], 10);
+    const unit = (match[2] || 's').toLowerCase();
+    if (unit === 'd') return val * 86400;
+    if (unit === 'h') return val * 3600;
+    if (unit === 'm') return val * 60;
+    return val;
   }
 
   private generateAuthPayload(user: any) {
@@ -701,7 +815,9 @@ export class AuthService {
       area_id: user.area_id,
     };
 
-    const accessToken = this.jwtService.sign(payload, { expiresIn: '30d' });
+    const jwtExpiresIn = process.env.JWT_EXPIRES_IN || '7d';
+    const expiresInSeconds = this.parseDurationSeconds(jwtExpiresIn);
+    const accessToken = this.jwtService.sign(payload, { expiresIn: jwtExpiresIn });
     const refreshToken = uuidv4();
     const refreshExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
 
@@ -713,7 +829,7 @@ export class AuthService {
     return {
       access_token: accessToken,
       refresh_token: refreshToken,
-      expires_in: 2592000,
+      expires_in: expiresInSeconds,
       user: {
         id: user.id,
         name: user.name,

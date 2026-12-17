@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { escapeHtml } from '../utils/htmlSanitizer';
 import {
   Boxes,
   Building,
@@ -3887,14 +3888,14 @@ export const StockerManagementView: React.FC = () => {
 
                   const rowsHtml = list.map((p, idx) => `
                     <tr style="border-bottom: 1px solid #E2E8F0; background: ${idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC'};">
-                      <td style="padding: 8px 10px; font-weight: 700; color: #1A3C6E;">${p.medicine_name}</td>
-                      <td style="padding: 8px 10px; font-size: 11px; color: #64748B;">${p.medicine_code || 'AHTRI-MED'}</td>
-                      <td style="padding: 8px 10px; font-weight: 600;">${p.stocker_name || 'Central Depot'}</td>
-                      <td style="padding: 8px 10px;">${p.hq_name || 'HQ Zone'}</td>
-                      <td style="padding: 8px 10px; text-align: right; font-weight: 700; font-size: 12.5px;">${p.quantity.toLocaleString()} ${p.unit || 'units'}</td>
+                      <td style="padding: 8px 10px; font-weight: 700; color: #1A3C6E;">${escapeHtml(p.medicine_name)}</td>
+                      <td style="padding: 8px 10px; font-size: 11px; color: #64748B;">${escapeHtml(p.medicine_code || 'AHTRI-MED')}</td>
+                      <td style="padding: 8px 10px; font-weight: 600;">${escapeHtml(p.stocker_name || 'Central Depot')}</td>
+                      <td style="padding: 8px 10px;">${escapeHtml(p.hq_name || 'HQ Zone')}</td>
+                      <td style="padding: 8px 10px; text-align: right; font-weight: 700; font-size: 12.5px;">${p.quantity.toLocaleString()} ${escapeHtml(p.unit || 'units')}</td>
                       <td style="padding: 8px 10px; text-align: right;">₹${p.price ? p.price.toFixed(2) : '150.00'}</td>
                       <td style="padding: 8px 10px; text-align: right; font-weight: 700;">₹${((p.price || 150) * p.quantity).toLocaleString()}</td>
-                      <td style="padding: 8px 10px; text-align: center;"><span style="color: ${p.status === 'Available' ? '#166534' : '#DC2626'}; font-weight: 700;">${p.status}</span></td>
+                      <td style="padding: 8px 10px; text-align: center;"><span style="color: ${p.status === 'Available' ? '#166534' : '#DC2626'}; font-weight: 700;">${escapeHtml(p.status)}</span></td>
                     </tr>
                   `).join('');
 
@@ -3902,7 +3903,7 @@ export const StockerManagementView: React.FC = () => {
                     <!DOCTYPE html>
                     <html>
                     <head>
-                      <title>HQ Stocker Inventory Audit Slip - ${startFmt} to ${endFmt}</title>
+                      <title>HQ Stocker Inventory Audit Slip - ${escapeHtml(startFmt)} to ${escapeHtml(endFmt)}</title>
                       <style>
                         @page { size: A4 landscape; margin: 12mm; }
                         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0F172A; padding: 12px; font-size: 12px; }
@@ -3930,8 +3931,8 @@ export const StockerManagementView: React.FC = () => {
                         <div><strong>Total Distinct SKUs:</strong> ${list.length}</div>
                         <div><strong>Total Stock Units:</strong> ${totalUnits.toLocaleString()}</div>
                         <div><strong>Total Inventory Value:</strong> ₹${totalValuation.toLocaleString()}</div>
-                        <div><strong>HQ Scope:</strong> ${pdfHqId === 'ALL' ? 'All HQs' : pdfHqId}</div>
-                        <div><strong>Category Scope:</strong> ${pdfCategory === 'ALL' ? 'All Divisions' : pdfCategory}</div>
+                        <div><strong>HQ Scope:</strong> ${escapeHtml(pdfHqId === 'ALL' ? 'All HQs' : pdfHqId)}</div>
+                        <div><strong>Category Scope:</strong> ${escapeHtml(pdfCategory === 'ALL' ? 'All Divisions' : pdfCategory)}</div>
                       </div>
 
                       <table>

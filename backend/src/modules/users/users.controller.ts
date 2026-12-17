@@ -66,26 +66,34 @@ export class UsersController {
 
   @Delete(':id')
   @Roles('SUPER_ADMIN', 'ADMIN')
-  async deleteUser(@Param('id') id: string) {
-    return this.usersService.deleteUser(id);
+  async deleteUser(@Param('id') id: string, @CurrentUser() currentUser: any) {
+    return this.usersService.deleteUser(id, currentUser);
   }
 
   @Patch(':id/deactivate')
   @Roles('SUPER_ADMIN', 'ADMIN')
-  async deactivateUser(@Param('id') id: string) {
-    return this.usersService.deactivateUser(id);
+  async deactivateUser(@Param('id') id: string, @CurrentUser() currentUser: any) {
+    return this.usersService.deactivateUser(id, currentUser);
   }
 
   @Patch(':id/assign-manager')
   @Roles('SUPER_ADMIN', 'ADMIN')
-  async assignManager(@Param('id') id: string, @Body() dto: AssignManagerDto) {
-    return this.usersService.assignManager(id, dto);
+  async assignManager(
+    @Param('id') id: string,
+    @Body() dto: AssignManagerDto,
+    @CurrentUser() currentUser: any,
+  ) {
+    return this.usersService.assignManager(id, dto, currentUser);
   }
 
   @Patch(':id/assign-territory')
   @Roles('SUPER_ADMIN', 'ADMIN', 'MANAGER')
-  async assignTerritory(@Param('id') id: string, @Body() dto: AssignTerritoryDto) {
-    return this.usersService.assignTerritory(id, dto);
+  async assignTerritory(
+    @Param('id') id: string,
+    @Body() dto: AssignTerritoryDto,
+    @CurrentUser() currentUser: any,
+  ) {
+    return this.usersService.assignTerritory(id, dto, currentUser);
   }
 
   @Patch(':id/reset-device')

@@ -1,5 +1,10 @@
 import { AttendanceSettings } from '../../database/database.types';
 
+export function getIstDateString(date: Date = new Date()): string {
+  // 'en-CA' produces deterministic YYYY-MM-DD in Asia/Kolkata without UTC day-rollover drift
+  return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
 export function getIstMinutesFromMidnight(dateOrIso: Date | string): number {
   const d = typeof dateOrIso === 'string' ? new Date(dateOrIso) : dateOrIso;
   if (isNaN(d.getTime())) return 0;

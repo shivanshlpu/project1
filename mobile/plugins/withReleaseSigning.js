@@ -28,22 +28,22 @@ const withReleaseSigning = (config) => {
     let buildGradle = config.modResults.contents;
 
     if (!buildGradle.includes('release.keystore')) {
-      const storePassword = process.env.ANDROID_KEYSTORE_PASSWORD || process.env.KEYSTORE_PASSWORD || 'ahtri123';
-      const keyAlias = process.env.ANDROID_KEY_ALIAS || 'ahtri-key';
-      const keyPassword = process.env.ANDROID_KEY_PASSWORD || process.env.KEY_PASSWORD || storePassword;
-
+      // Read signing secrets strictly from environment or Gradle properties at build time (never bake plaintext passwords into source)
       const releaseSigningConfig = `
         release {
-            if (file("release.keystore").exists()) {
+            def ksStorePass = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: System.getenv("KEYSTORE_PASSWORD") ?: findProperty("AHTRI_KEYSTORE_PASSWORD")
+            def ksAlias = System.getenv("ANDROID_KEY_ALIAS") ?: findProperty("AHTRI_KEY_ALIAS")
+            def ksKeyPass = System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("KEY_PASSWORD") ?: ksStorePass
+            if (file("release.keystore").exists() && ksStorePass && ksAlias && ksKeyPass) {
                 storeFile file("release.keystore")
-                storePassword "${storePassword}"
-                keyAlias "${keyAlias}"
-                keyPassword "${keyPassword}"
-            } else if (file("../../credentials/ahtri-release.keystore").exists()) {
+                storePassword ksStorePass
+                keyAlias ksAlias
+                keyPassword ksKeyPass
+            } else if (file("../../credentials/ahtri-release.keystore").exists() && ksStorePass && ksAlias && ksKeyPass) {
                 storeFile file("../../credentials/ahtri-release.keystore")
-                storePassword "${storePassword}"
-                keyAlias "${keyAlias}"
-                keyPassword "${keyPassword}"
+                storePassword ksStorePass
+                keyAlias ksAlias
+                keyPassword ksKeyPass
             }
         }`;
 

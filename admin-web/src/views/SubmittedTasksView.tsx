@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { escapeHtml, sanitizeImageSrc } from '../utils/htmlSanitizer';
 import {
   CheckCircle2,
   Calendar,
@@ -182,7 +183,7 @@ export const SubmittedTasksView: React.FC = () => {
     const generatedOn = formatDateTimeDDMMYYYY(new Date());
     const taskDateFmt = formatDateDDMMYYYY(task.date || task.completed_at || new Date());
     const durationMins = task.duration_seconds ? Math.round(task.duration_seconds / 60) : 28;
-    const photoUrl = (task.visit_photo as string) || (task.verification_photo_key as string) || '';
+    const photoUrl = sanitizeImageSrc((task.visit_photo as string) || (task.verification_photo_key as string) || '');
 
     const orders = parseSafeOrders(task.orders);
     const totalOrderAmount = calculateOrderRevenue(orders);
@@ -190,15 +191,15 @@ export const SubmittedTasksView: React.FC = () => {
 
     const orderRowsHtml = orders.map((ord, idx) => `
       <tr style="border-bottom: 1px solid #E2E8F0; background: ${idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC'};">
-        <td style="padding: 8px 10px; font-weight: 700; color: #0F172A;">${ord.product_name}</td>
-        <td style="padding: 8px 10px; text-align: center; font-weight: 700;">${ord.quantity}</td>
-        <td style="padding: 8px 10px; text-align: right; color: #475569;">₹${(ord.unit_price || 0).toLocaleString()}</td>
-        <td style="padding: 8px 10px; text-align: right; font-weight: 700; color: #166534;">₹${(ord.total_amount || 0).toLocaleString()}</td>
-        <td style="padding: 8px 10px; color: #64748B;">${ord.distributor || 'Central Distribution Depot'}</td>
+        <td style="padding: 8px 10px; font-weight: 700; color: #0F172A;">${escapeHtml(ord.product_name)}</td>
+        <td style="padding: 8px 10px; text-align: center; font-weight: 700;">${escapeHtml(ord.quantity)}</td>
+        <td style="padding: 8px 10px; text-align: right; color: #475569;">₹${(Number(ord.unit_price) || 0).toLocaleString()}</td>
+        <td style="padding: 8px 10px; text-align: right; font-weight: 700; color: #166534;">₹${(Number(ord.total_amount) || 0).toLocaleString()}</td>
+        <td style="padding: 8px 10px; color: #64748B;">${escapeHtml(ord.distributor || 'Central Distribution Depot')}</td>
       </tr>
     `).join('');
 
-    const slipId = (task.id || 'TASK').toUpperCase();
+    const slipId = escapeHtml((task.id || 'TASK').toUpperCase());
 
     printWin.document.write(`
       <!DOCTYPE html>
@@ -410,32 +411,32 @@ export const SubmittedTasksView: React.FC = () => {
         <div class="audit-grid">
           <div class="card">
             <div class="card-title">Field Representative</div>
-            <div class="card-value">${task.assigned_mr_name || 'Representative'}</div>
-            <div class="card-sub">Staff ID: ${task.assigned_mr_id || 'MR-STAFF'} • Territory: HQ Zone (Central Operations)</div>
+            <div class="card-value">${escapeHtml(task.assigned_mr_name || 'Representative')}</div>
+            <div class="card-sub">Staff ID: ${escapeHtml(task.assigned_mr_id || 'MR-STAFF')} • Territory: HQ Zone (Central Operations)</div>
           </div>
 
           <div class="card">
             <div class="card-title">Facility &amp; Clinic Visited</div>
-            <div class="card-value">${task.title || 'Doctor Detailing Call'}</div>
-            <div class="card-sub">${task.location_name || 'Designated Hospital / Clinic Facility'}</div>
+            <div class="card-value">${escapeHtml(task.title || 'Doctor Detailing Call')}</div>
+            <div class="card-sub">${escapeHtml(task.location_name || 'Designated Hospital / Clinic Facility')}</div>
           </div>
 
           <div class="card">
             <div class="card-title">Visit Audit &amp; Timing</div>
-            <div class="card-value">Date: ${taskDateFmt} • Duration: ${durationMins} minutes</div>
-            <div class="card-sub">Scheduled Call Time: ${task.time || '10:00 AM'} • Status: COMPLETED</div>
+            <div class="card-value">Date: ${escapeHtml(taskDateFmt)} • Duration: ${escapeHtml(durationMins)} minutes</div>
+            <div class="card-sub">Scheduled Call Time: ${escapeHtml(task.time || '10:00 AM')} • Status: COMPLETED</div>
           </div>
 
           <div class="card">
             <div class="card-title">GPS Coordinates &amp; Integrity</div>
-            <div class="card-value">Lat: ${task.latitude} • Lng: ${task.longitude}</div>
-            <div class="card-sub">Geofence Compliance: Allowed ≤${task.geofence_radius_m || 50}m (Verified On-Site)</div>
+            <div class="card-value">Lat: ${escapeHtml(task.latitude)} • Lng: ${escapeHtml(task.longitude)}</div>
+            <div class="card-sub">Geofence Compliance: Allowed ≤${escapeHtml(task.geofence_radius_m || 50)}m (Verified On-Site)</div>
           </div>
         </div>
 
         <div class="section-heading">Doctor Call Feedback &amp; Clinical Discussion</div>
         <div class="feedback-box">
-          "${task.outcome || 'Presented clinical trial efficacy data for AHTRI-S; doctor confirmed monthly prescription potential.'}"
+          "${escapeHtml(task.outcome || 'Presented clinical trial efficacy data for AHTRI-S; doctor confirmed monthly prescription potential.')}"
         </div>
 
         ${photoUrl ? `
@@ -444,7 +445,7 @@ export const SubmittedTasksView: React.FC = () => {
             <img src="${photoUrl}" alt="On-Site Evidence" class="photo-img" />
             <div class="photo-caption">
               <span>✓ TAMPER-PROOF GEOLOCATED CAMERA EVIDENCE</span>
-              <span>Coordinates: ${task.latitude}, ${task.longitude}</span>
+              <span>Coordinates: ${escapeHtml(task.latitude)}, ${escapeHtml(task.longitude)}</span>
             </div>
           </div>
         ` : ''}
@@ -482,7 +483,7 @@ export const SubmittedTasksView: React.FC = () => {
           <div>
             <div class="sig-line"></div>
             <div class="sig-title">Field Representative Signature</div>
-            <div class="sig-sub">${task.assigned_mr_name || 'Representative'} • Submitted: ${taskDateFmt}</div>
+            <div class="sig-sub">${escapeHtml(task.assigned_mr_name || 'Representative')} • Submitted: ${escapeHtml(taskDateFmt)}</div>
           </div>
           <div>
             <div class="sig-line"></div>
