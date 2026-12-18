@@ -108,15 +108,16 @@ export const TaskHistoryScreen: React.FC<TaskHistoryScreenProps> = ({
   const [selectedTask, setSelectedTask] = useState<CompletedTask | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [updatingDeliveryId, setUpdatingDeliveryId] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   const handleMarkTaskOrderDelivered = async (task: CompletedTask) => {
     setUpdatingDeliveryId(task.id);
     try {
-      const baseUrl = await ApiConfig.getBaseUrl();
-      const headers = await ApiConfig.getAuthHeaders();
       let orderId = task.order_id;
       if (!orderId) {
-        const ordRes = await fetch(`${baseUrl}/orders?task_id=${task.id}`, { headers });
+        const ordRes = await ApiConfig.authorizedFetch(`/orders?task_id=${encodeURIComponent(task.id)}`, { method: 'GET' }, {
+          overrideUserId: currentUserId,
+        });
         if (ordRes.ok) {
           const ordList = await ordRes.json();
           if (Array.isArray(ordList) && ordList.length > 0) {
@@ -126,14 +127,13 @@ export const TaskHistoryScreen: React.FC<TaskHistoryScreenProps> = ({
       }
 
       if (orderId) {
-        const res = await fetch(`${baseUrl}/orders/${orderId}/delivery`, {
+        const res = await ApiConfig.authorizedFetch(`/orders/${encodeURIComponent(orderId)}/delivery`, {
           method: 'PATCH',
-          headers,
           body: JSON.stringify({
             delivery_status: 'DELIVERED',
             notes: `Marked delivered from Task History by ${currentUserName}`,
           }),
-        });
+        }, { overrideUserId: currentUserId });
         if (res.ok) {
           setSelectedTask((prev) => (prev ? { ...prev, delivery_status: 'DELIVERED' } : null));
           setAllCompletedTasks((prev) =>
@@ -166,45 +166,37 @@ function normalizeTaskOrders(raw: any) {
 
   
   const fetchCompletedTasks = useCallback(async () => {
+    if (!currentUserId) return;
     let serverResponded = false;
+    let lastHttpStatus: number | null = null;
     const serverMap = new Map<string, CompletedTask>();
 
-    try {
-      const baseUrl = await ApiConfig.getBaseUrl();
-      const headers = await ApiConfig.getAuthHeaders();
-      const res = await fetch(`${baseUrl}/tasks?status=COMPLETED&mr_id=${encodeURIComponent(currentUserId)}`, { headers });
-      if (res.ok) {
-        serverResponded = true;
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          data
-            .filter((t: any) => t && t.status === 'COMPLETED')
-            .forEach((t: any) => {
-              if (t.id) serverMap.set(t.id, { ...t, orders: normalizeTaskOrders(t.orders) });
-            });
-        }
-      }
-    } catch {}
+    const endpoints = [
+      `/tasks?status=COMPLETED&mr_id=${encodeURIComponent(currentUserId)}`,
+      '/tasks/my',
+    ];
 
-    try {
-      const baseUrl = await ApiConfig.getBaseUrl();
-      const headers = await ApiConfig.getAuthHeaders();
-      const res = await fetch(`${baseUrl}/tasks/my`, { headers });
-      if (res.ok) {
-        serverResponded = true;
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          data
-            .filter((t: any) => t && t.status === 'COMPLETED')
-            .forEach((t: any) => {
-              if (t.id) serverMap.set(t.id, { ...t, orders: normalizeTaskOrders(t.orders) });
-            });
+    for (const endpoint of endpoints) {
+      try {
+        const res = await ApiConfig.authorizedFetch(endpoint, { method: 'GET' }, { overrideUserId: currentUserId });
+        lastHttpStatus = res.status;
+        if (res.ok) {
+          serverResponded = true;
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            data
+              .filter((t: any) => t && t.status === 'COMPLETED')
+              .forEach((t: any) => {
+                if (t.id) serverMap.set(t.id, { ...t, orders: normalizeTaskOrders(t.orders) });
+              });
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
 
     let finalTasks: CompletedTask[] = [];
     if (serverResponded) {
+      setSyncError(null);
       // Backend is authoritative. If admin deleted tasks, they are removed from mobile view!
       finalTasks = Array.from(serverMap.values());
       await AsyncStorage.setItem(
@@ -212,7 +204,12 @@ function normalizeTaskOrders(raw: any) {
         JSON.stringify(finalTasks)
       ).catch(() => {});
     } else {
-      // Offline fallback only when network fails completely
+      setSyncError(
+        lastHttpStatus === 401 || lastHttpStatus === 403
+          ? 'Session expired or unauthorized. Please log out and log in again.'
+          : 'Unable to reach server. Pull down or tap Retry to refresh.'
+      );
+      // Offline fallback only when network/server fails
       try {
         const localRaw = await AsyncStorage.getItem(`@ahtri_completed_tasks_${currentUserId}`);
         if (localRaw) {
@@ -230,7 +227,7 @@ function normalizeTaskOrders(raw: any) {
       (a, b) => (b.completed_at || b.date || '').localeCompare(a.completed_at || a.date || '')
     );
     setAllCompletedTasks(finalTasks);
-  }, [currentUserId, currentUserName]);
+  }, [currentUserId]);
 
   useEffect(() => {
     setIsLoading(true);
@@ -377,6 +374,19 @@ function normalizeTaskOrders(raw: any) {
       </View>
 
       {/* Summary Stats Card */}
+      {syncError && (
+        <View style={{ marginHorizontal: 14, marginTop: 10, padding: 12, borderRadius: 10, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <Text style={{ flex: 1, fontSize: 12, fontWeight: '600', color: '#991B1B' }}>
+            {syncError}
+          </Text>
+          <TouchableOpacity
+            onPress={onRefresh}
+            style={{ backgroundColor: '#DC2626', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+          >
+            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      )}
       <View style={styles.summaryCard}>
         <View style={styles.statItem}>
           <Text style={styles.statNumber}>{totalTasks}</Text>

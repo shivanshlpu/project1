@@ -14,27 +14,39 @@ export const PRESET_SERVER_URLS = [
 ];
 
 let refreshInFlightPromise: Promise<string | null> | null = null;
+let memoryToken: string | null = null;
+let memoryRefreshToken: string | null = null;
+let memoryUser: any | null = null;
+const sessionInvalidatedListeners = new Set<() => void>();
 
-function hasAuthorizationHeader(headers?: HeadersInit): boolean {
+function notifySessionInvalidated() {
+  sessionInvalidatedListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {}
+  });
+}
+
+function hasAuthorizationHeader(headers?: RequestInit['headers']): boolean {
   if (!headers) return false;
   if (typeof Headers !== 'undefined' && headers instanceof Headers) {
     return Boolean(headers.get('Authorization') || headers.get('authorization'));
   }
   if (Array.isArray(headers)) {
-    return headers.some(([k, v]) => k.toLowerCase() === 'authorization' && Boolean(v));
+    return headers.some((pair) => pair[0]?.toLowerCase() === 'authorization' && Boolean(pair[1]));
   }
   const rec = headers as Record<string, string>;
   return Boolean(rec.Authorization || rec.authorization);
 }
 
-function withUpdatedBearerToken(headers: HeadersInit | undefined, token: string): HeadersInit {
+function withUpdatedBearerToken(headers: RequestInit['headers'] | undefined, token: string): RequestInit['headers'] {
   if (typeof Headers !== 'undefined' && headers instanceof Headers) {
     const next = new Headers(headers);
     next.set('Authorization', `Bearer ${token}`);
     return next;
   }
   if (Array.isArray(headers)) {
-    const filtered = headers.filter(([k]) => k.toLowerCase() !== 'authorization');
+    const filtered = headers.filter((pair) => pair[0]?.toLowerCase() !== 'authorization');
     return [...filtered, ['Authorization', `Bearer ${token}`]];
   }
   const rec: Record<string, string> = { ...((headers as Record<string, string>) || {}) };
@@ -68,32 +80,49 @@ export const ApiConfig = {
     return DEFAULT_API_URL;
   },
 
+  onSessionInvalidated(listener: () => void): () => void {
+    sessionInvalidatedListeners.add(listener);
+    return () => {
+      sessionInvalidatedListeners.delete(listener);
+    };
+  },
+
   async getToken(): Promise<string | null> {
+    if (memoryToken) return memoryToken;
     try {
-      await AsyncStorage.removeItem(STORAGE_KEYS.SERVER_URL);
-      return await AsyncStorage.getItem(STORAGE_KEYS.TOKEN);
+      const stored = await AsyncStorage.getItem(STORAGE_KEYS.TOKEN);
+      memoryToken = stored || null;
+      return memoryToken;
     } catch {
       return null;
     }
   },
 
   async setToken(token: string): Promise<void> {
+    memoryToken = token || null;
     await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, token);
   },
 
   async getRefreshToken(): Promise<string | null> {
+    if (memoryRefreshToken) return memoryRefreshToken;
     try {
-      return await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
+      const stored = await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
+      memoryRefreshToken = stored || null;
+      return memoryRefreshToken;
     } catch {
       return null;
     }
   },
 
   async setRefreshToken(refreshToken: string): Promise<void> {
+    memoryRefreshToken = refreshToken || null;
     await AsyncStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, refreshToken);
   },
 
   async clearSession(): Promise<void> {
+    memoryToken = null;
+    memoryRefreshToken = null;
+    memoryUser = null;
     await AsyncStorage.removeItem(STORAGE_KEYS.TOKEN);
     await AsyncStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
     await AsyncStorage.removeItem(STORAGE_KEYS.USER);
@@ -101,13 +130,16 @@ export const ApiConfig = {
   },
 
   async setUser(user: any): Promise<void> {
+    memoryUser = user || null;
     await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
   },
 
   async getUser(): Promise<any | null> {
+    if (memoryUser) return memoryUser;
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.USER);
-      return raw ? JSON.parse(raw) : null;
+      memoryUser = raw ? JSON.parse(raw) : null;
+      return memoryUser;
     } catch {
       return null;
     }
@@ -153,6 +185,7 @@ export const ApiConfig = {
           if (res.status === 401 || res.status === 403) {
             await this.clearSession();
             await AsyncStorage.removeItem('@ahtri_mobile_session').catch(() => {});
+            notifySessionInvalidated();
           }
           return null;
         }
@@ -228,9 +261,9 @@ export const ApiConfig = {
         if (
           response.status === 401 &&
           !attemptedRefresh &&
-          hasAuthorizationHeader(activeOptions.headers) &&
           !url.includes('/auth/login') &&
-          !url.includes('/auth/refresh')
+          !url.includes('/auth/refresh') &&
+          (hasAuthorizationHeader(activeOptions.headers) || Boolean(memoryRefreshToken))
         ) {
           attemptedRefresh = true;
           const newToken = await this.refreshSession();
@@ -259,6 +292,38 @@ export const ApiConfig = {
       }
     }
     throw lastError || new Error('Server request failed after retries');
+  },
+
+  async authorizedFetch(
+    pathOrUrl: string,
+    options: RequestInit = {},
+    config: { overrideUserId?: string; maxRetries?: number; timeoutMs?: number } = {}
+  ): Promise<Response> {
+    const baseUrl = await this.getBaseUrl();
+    const url = /^https?:\/\//i.test(pathOrUrl)
+      ? pathOrUrl
+      : `${baseUrl}${pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`}`;
+    const authHeaders = await this.getAuthHeaders(config.overrideUserId);
+    const mergedHeaders =
+      typeof Headers !== 'undefined' && options.headers instanceof Headers
+        ? (() => {
+            const h = new Headers(authHeaders);
+            options.headers.forEach((v, k) => h.set(k, v));
+            return h;
+          })()
+        : Array.isArray(options.headers)
+        ? [...Object.entries(authHeaders), ...options.headers]
+        : {
+            ...authHeaders,
+            ...((options.headers as Record<string, string>) || {}),
+          };
+
+    return this.fetchWithRetry(
+      url,
+      { ...options, headers: mergedHeaders },
+      config.maxRetries ?? 2,
+      config.timeoutMs ?? 20000
+    );
   },
 
   async testConnection(targetUrl?: string): Promise<{ ok: boolean; message: string; latency?: number; data?: any }> {

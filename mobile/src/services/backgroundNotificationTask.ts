@@ -26,7 +26,9 @@ TaskManager.defineTask(BACKGROUND_SYNC_TASK_NAME, async () => {
 
     // 1. Check for unread server notifications (Stockage permissions, leave decisions, stock reminders)
     try {
-      const notifsRes = await fetch(`${baseUrl}/notifications/my?unread=true`, { headers });
+      const notifsRes = await ApiConfig.authorizedFetch('/notifications/my?unread=true', { method: 'GET' }, {
+        overrideUserId: userId,
+      });
       if (notifsRes.ok) {
         const notifs = await notifsRes.json();
         if (Array.isArray(notifs) && notifs.length > 0) {
@@ -66,10 +68,9 @@ TaskManager.defineTask(BACKGROUND_SYNC_TASK_NAME, async () => {
               });
 
               // Mark as read on server
-              fetch(`${baseUrl}/notifications/read/${encodeURIComponent(notif.id)}`, {
+              ApiConfig.authorizedFetch(`/notifications/read/${encodeURIComponent(notif.id)}`, {
                 method: 'PATCH',
-                headers,
-              }).catch(() => {});
+              }, { overrideUserId: userId }).catch(() => {});
             }
           }
 
@@ -85,7 +86,9 @@ TaskManager.defineTask(BACKGROUND_SYNC_TASK_NAME, async () => {
 
     // 2. Check for newly assigned tasks
     try {
-      const tasksRes = await fetch(`${baseUrl}/tasks?mr_id=${encodeURIComponent(userId)}`, { headers });
+      const tasksRes = await ApiConfig.authorizedFetch(`/tasks?mr_id=${encodeURIComponent(userId)}`, { method: 'GET' }, {
+        overrideUserId: userId,
+      });
       if (tasksRes.ok) {
         const tasks = await tasksRes.json();
         if (Array.isArray(tasks) && tasks.length > 0) {

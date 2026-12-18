@@ -41,29 +41,7 @@ export class AuthService {
         };
     const targetAlias = ALIAS_MAP[identifier] || identifier;
 
-    let user = this.db.users.find(
-      (u) =>
-        (u.email.toLowerCase() === identifier ||
-          u.email.toLowerCase() === targetAlias ||
-          u.phone === identifier ||
-          u.name.toLowerCase() === identifier ||
-          u.id.toLowerCase() === identifier ||
-          u.id.toLowerCase() === targetAlias) &&
-        !u.deleted_at,
-    );
-
-    if (!user && this.db.supabase?.isConnected) {
-      const sbUser = await this.db.supabase.findUserByIdentifier(identifier);
-      if (sbUser) {
-        const inMem = this.db.users.find((u) => u.email.toLowerCase() === sbUser.email.toLowerCase());
-        if (inMem) {
-          if (sbUser.password_hash) inMem.password_hash = sbUser.password_hash;
-          user = inMem;
-        } else {
-          user = sbUser as any;
-        }
-      }
-    }
+    let user = await this.resolveUserByIdentifier(identifier, targetAlias);
 
     if (!user) {
       throw new UnauthorizedException('Invalid credentials.');
@@ -578,20 +556,21 @@ export class AuthService {
       throw new UnauthorizedException('Invalid refresh token.');
     }
 
-    if (session.expiresAt < new Date()) {
+    if (new Date(session.expiresAt) < new Date()) {
       this.db.refreshTokens.delete(token);
+      this.db.persistToDisk();
       throw new UnauthorizedException('Refresh token has expired.');
     }
 
     const user = this.db.users.find((u) => u.id === session.userId && !u.deleted_at);
     if (!user || user.status !== 'ACTIVE' || user.logged_out) {
       this.db.refreshTokens.delete(token);
+      this.db.persistToDisk();
       throw new UnauthorizedException('User session is no longer active.');
     }
 
     // Security requirement: Refresh token rotation MUST invalidate previous token!
     this.db.refreshTokens.delete(token);
-
     return this.generateAuthPayload(user);
   }
 
@@ -643,11 +622,7 @@ export class AuthService {
       throw new BadRequestException('Valid device identification is required.');
     }
 
-    const user = this.db.users.find(
-      (u) =>
-        (u.email.toLowerCase() === cleanId || u.phone === cleanId) &&
-        !u.deleted_at,
-    );
+    const user = await this.resolveUserByIdentifier(cleanId);
     if (!user) {
       throw new UnauthorizedException('Invalid credentials.');
     }
@@ -762,6 +737,53 @@ export class AuthService {
     };
   }
 
+  private async resolveUserByIdentifier(identifier: string, targetAlias?: string) {
+    const cleanIdent = (identifier || '').trim().toLowerCase();
+    const alias = (targetAlias || cleanIdent).trim().toLowerCase();
+    if (!cleanIdent) return undefined;
+
+    let user = this.db.users.find(
+      (u) =>
+        (u.email?.toLowerCase() === cleanIdent ||
+          u.email?.toLowerCase() === alias ||
+          u.phone === cleanIdent ||
+          u.name?.toLowerCase() === cleanIdent ||
+          u.id?.toLowerCase() === cleanIdent ||
+          u.id?.toLowerCase() === alias) &&
+        !u.deleted_at,
+    );
+
+    if (!user && this.db.supabase?.isConnected) {
+      const sbUser = await this.db.supabase.findUserByIdentifier(cleanIdent);
+      if (sbUser && !sbUser.deleted_at) {
+        const inMem = this.db.users.find(
+          (u) =>
+            !u.deleted_at &&
+            (u.id === sbUser.id ||
+              (sbUser.email && u.email?.toLowerCase() === sbUser.email.toLowerCase())),
+        );
+        if (inMem) {
+          if (sbUser.password_hash) inMem.password_hash = sbUser.password_hash;
+          if (sbUser.status) inMem.status = sbUser.status;
+          if (sbUser.device_id && !inMem.device_id) inMem.device_id = sbUser.device_id;
+          if (sbUser.device_model && !inMem.device_model) inMem.device_model = sbUser.device_model;
+          user = inMem;
+        } else {
+          const normalizedUser = {
+            ...sbUser,
+            status: sbUser.status || 'ACTIVE',
+            logged_out: Boolean(sbUser.logged_out),
+          };
+          this.db.users.push(normalizedUser as any);
+          this.db.persistToDisk();
+          user = normalizedUser as any;
+        }
+      }
+    }
+
+    return user;
+  }
+
   private parseDurationSeconds(duration: string): number {
     const match = String(duration || '').trim().match(/^(\d+)([smhd]?)$/i);
     if (!match) return 7 * 24 * 60 * 60;
@@ -825,6 +847,7 @@ export class AuthService {
       userId: user.id,
       expiresAt: refreshExpiresAt,
     });
+    this.db.persistToDisk();
 
     return {
       access_token: accessToken,

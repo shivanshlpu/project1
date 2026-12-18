@@ -4,7 +4,8 @@ import { AuthService } from './auth.service';
 import { DatabaseModule } from '../../database/database.module';
 import { DatabaseService } from '../../database/database.service';
 import { UnauthorizedException, ForbiddenException } from '@nestjs/common';
-import { JWT_SECRET } from './jwt.strategy';
+import { JWT_SECRET, JwtStrategy } from './jwt.strategy';
+import * as bcrypt from 'bcryptjs';
 
 describe('AuthService (Node 1 DoD Verification)', () => {
   let service: AuthService;
@@ -211,5 +212,59 @@ describe('AuthService (Node 1 DoD Verification)', () => {
         device_id: 'device-phone-1',
       }),
     ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('should register Supabase fallback user into db.users so JwtStrategy validates subsequent requests', async () => {
+    const passwordHash = await bcrypt.hash('TestPass@123', 10);
+    const sbUser = {
+      id: 'usr-mr-supabase-99',
+      name: 'Supabase MR',
+      email: 'sb.mr99@ahtri.com',
+      phone: '9988776655',
+      role: 'MR',
+      status: 'ACTIVE',
+      hq_id: 'HQ-SHD-001',
+      hq_name: 'Shahdol',
+      password_hash: passwordHash,
+      logged_out: false,
+      device_id: 'dev-sb-phone-99',
+    };
+    const originalSupabase = (db as any).supabase;
+    (db as any).supabase = {
+      isConnected: true,
+      findUserByIdentifier: jest.fn().mockResolvedValue(sbUser),
+      upsertUser: jest.fn().mockResolvedValue(sbUser),
+    };
+
+    try {
+      const loginRes = (await service.login({
+        identifier: 'sb.mr99@ahtri.com',
+        password: 'TestPass@123',
+        device_id: 'dev-sb-phone-99',
+        device_model: 'Test Android',
+      })) as any;
+
+      expect(loginRes.access_token).toBeDefined();
+      const registered = db.users.find((u) => u.id === 'usr-mr-supabase-99');
+      expect(registered).toBeDefined();
+
+      const strategy = new JwtStrategy(db);
+      const validated = await strategy.validate({
+        sub: sbUser.id,
+        role: sbUser.role,
+        email: sbUser.email,
+      });
+      expect(validated.id).toBe(sbUser.id);
+
+      const otpRes = await service.requestDeviceOtpForEmployee(
+        'sb.mr99@ahtri.com',
+        'dev-sb-phone-99',
+        'Test Android',
+        'TestPass@123',
+      );
+      expect(otpRes.requires_device_otp).toBe(true);
+    } finally {
+      (db as any).supabase = originalSupabase;
+    }
   });
 });

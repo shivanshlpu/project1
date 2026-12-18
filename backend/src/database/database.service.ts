@@ -200,6 +200,9 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         rewardClaims: this.rewardClaims,
         notifications: this.notifications,
         fcmTokens: Array.from(this.fcmTokens.entries()),
+        refreshTokens: Array.from(this.refreshTokens.entries()).filter(
+          ([, session]) => session?.expiresAt && new Date(session.expiresAt).getTime() > Date.now(),
+        ),
         users: this.users.map((u) => ({
           id: u.id,
           name: u.name,
@@ -965,6 +968,21 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         }
         if (Array.isArray(data.notifications)) {
           this.notifications = data.notifications;
+        }
+        if (Array.isArray(data.fcmTokens)) {
+          this.fcmTokens = new Map(data.fcmTokens);
+        }
+        if (Array.isArray(data.refreshTokens)) {
+          const nowMs = Date.now();
+          this.refreshTokens = new Map();
+          for (const [rt, session] of data.refreshTokens) {
+            if (rt && session?.userId && session?.expiresAt) {
+              const exp = new Date(session.expiresAt);
+              if (!isNaN(exp.getTime()) && exp.getTime() > nowMs) {
+                this.refreshTokens.set(rt, { userId: session.userId, expiresAt: exp });
+              }
+            }
+          }
         }
         if (Array.isArray(data.doctors)) {
           this.doctors = data.doctors.map((d: any) => {

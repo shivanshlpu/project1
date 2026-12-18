@@ -25,21 +25,21 @@ export interface AppVersionData {
 const defaultAppVersion: AppVersionData = {
   appName: 'AHTRI FFA',
   packageName: 'com.ahtri.ffa',
-  latestVersion: process.env.LATEST_APP_VERSION || '1.0.60',
-  latestVersionCode: parseInt(process.env.LATEST_VERSION_CODE || '61', 10),
+  latestVersion: process.env.LATEST_APP_VERSION || '1.0.65',
+  latestVersionCode: parseInt(process.env.LATEST_VERSION_CODE || '66', 10),
   minimumVersion: process.env.MIN_APP_VERSION || '1.0.0',
   downloadUrl:
     process.env.APP_APK_URL ||
-    'https://github.com/shivanshlpu/project1/releases/download/v1.0.60/ahtri-ffa-mobile.apk',
+    'https://github.com/shivanshlpu/project1/releases/download/v1.0.65/ahtri-ffa-mobile.apk',
   forceUpdate: false,
   isActive: true,
   releaseDate: new Date().toISOString().split('T')[0],
   publishedAt: new Date().toISOString(),
   publishedBy: 'System Admin',
   releaseNotes: [
-    'Permanent Proof Photo Persistence: Photos captured during visits are securely saved to local storage so skipping orders and returning later never loses the verification image',
-    'Preserved Task Photo Synchronization: Background task sync ensures photo proof is not stripped during backend refreshes',
-    'Streamlined Stock Location Dropdown: Replaced long vertical lists with a compact location selector showing live stock units',
+    'Immediate Token Sync on Login & Boot: Eliminates auth header race condition so assigned tasks, completed visits, and attendance logs load reliably right away',
+    'Automatic 401 Refresh & Cold-Start Retry: Screens automatically refresh tokens and retry server wake-up requests, with clear Retry banners and clean session-expiry recovery',
+    'Backend Supabase Fallback Registration: Dynamically synced users are immediately registered for JWT validation',
   ],
 };
 

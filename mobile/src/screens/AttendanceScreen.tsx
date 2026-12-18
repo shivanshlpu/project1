@@ -47,6 +47,8 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   const [attendanceHistory, setAttendanceHistory] = useState<any[]>([]);
   const [lateEntryNotice, setLateEntryNotice] = useState<string | null>(null);
   const [earlyExitNotice, setEarlyExitNotice] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [isRefreshingHistory, setIsRefreshingHistory] = useState<boolean>(false);
 
   const getIstDateString = (): string => {
     try {
@@ -64,6 +66,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   const todayStr = getIstDateString();
   const userId = currentUser?.id || '';
   const ATTENDANCE_KEY = `@ahtri_attendance_${userId}_${todayStr}`;
+  const ATTENDANCE_HISTORY_KEY = `@ahtri_attendance_history_${userId}`;
 
   useEffect(() => {
     let active = true;
@@ -80,8 +83,180 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   }, []);
 
   
+  const loadAttendanceFromServer = React.useCallback(async () => {
+    if (!userId) return;
+    try {
+      const res = await ApiConfig.authorizedFetch(
+        `/attendance/my?userId=${encodeURIComponent(userId)}`,
+        { method: 'GET' },
+        { overrideUserId: userId },
+      );
+      if (res.ok) {
+        setSyncError(null);
+        const list = await res.json();
+        if (Array.isArray(list)) {
+          const userRecords = list.filter((a: any) => !a.user_id || a.user_id === userId);
+          setAttendanceHistory(userRecords);
+          AsyncStorage.setItem(ATTENDANCE_HISTORY_KEY, JSON.stringify(userRecords)).catch(() => {});
+          const todayRec = userRecords.find((a: any) => a.date === todayStr);
+
+          if (todayRec) {
+            const inTime = todayRec.check_in_at
+              ? new Date(todayRec.check_in_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              : '09:15 AM';
+            const gpsStr = todayRec.check_in_lat
+              ? `GPS: ${Number(todayRec.check_in_lat).toFixed(4)}, ${Number(todayRec.check_in_lng).toFixed(4)}`
+              : null;
+
+            setCheckedIn(true);
+            setCheckInTime(inTime);
+            if (gpsStr) setCheckInGps(gpsStr);
+
+            let photoToKeep = todayRec.check_in_photo;
+            if (!photoToKeep) {
+              try {
+                const cachedRaw = await AsyncStorage.getItem(ATTENDANCE_KEY);
+                if (cachedRaw) {
+                  const parsed = JSON.parse(cachedRaw);
+                  photoToKeep = parsed.checkInPhoto;
+                }
+              } catch {}
+            }
+
+            if (photoToKeep) {
+              setSelfiePhoto({
+                uri: photoToKeep,
+                width: 360,
+                height: 360,
+                base64: photoToKeep.startsWith('data:') ? photoToKeep.split(',')[1] : photoToKeep,
+              });
+            }
+
+            if (todayRec.late_minutes && todayRec.late_minutes > 0) {
+              setLateEntryNotice(`Late Entry — ${todayRec.late_minutes} minutes`);
+            }
+
+            let outTime: string | null = null;
+            if (todayRec.check_out_at) {
+              outTime = new Date(todayRec.check_out_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              setCheckedOut(true);
+              setCheckOutTime(outTime);
+              if (todayRec.early_minutes && todayRec.early_minutes > 0) {
+                setEarlyExitNotice(`Early Punch Out — ${todayRec.early_minutes} minutes`);
+              }
+            } else {
+              setCheckedOut(false);
+              setCheckOutTime(null);
+              setEarlyExitNotice(null);
+            }
+
+            AsyncStorage.setItem(
+              ATTENDANCE_KEY,
+              JSON.stringify({
+                checkedIn: true,
+                checkInTime: inTime,
+                checkInGps: gpsStr,
+                checkInPhoto: photoToKeep,
+                checkedOut: !!todayRec.check_out_at,
+                checkOutTime: outTime,
+                isSyncedWithServer: true,
+                userId,
+                date: todayStr,
+              }),
+            );
+          } else {
+            try {
+              const cachedRaw = await AsyncStorage.getItem(ATTENDANCE_KEY);
+              if (cachedRaw) {
+                const localRec = JSON.parse(cachedRaw);
+                if (localRec && localRec.checkedIn) {
+                  setCheckedIn(true);
+                  setCheckInTime(localRec.checkInTime);
+                  setCheckInGps(localRec.checkInGps);
+                  if (localRec.checkInPhoto) {
+                    setSelfiePhoto({
+                      uri: localRec.checkInPhoto,
+                      width: 360,
+                      height: 360,
+                      base64: localRec.checkInPhoto.startsWith('data:') ? localRec.checkInPhoto.split(',')[1] : localRec.checkInPhoto,
+                    });
+                  }
+                  if (localRec.checkedOut) {
+                    setCheckedOut(true);
+                    setCheckOutTime(localRec.checkOutTime);
+                    setCheckOutGps(localRec.checkOutGps);
+                  }
+
+                  // Only retry offline-queued check-in if we have real saved coordinates (never fake 28.5245, 77.2066)
+                  if (localRec.pendingSync && localRec.latitude && localRec.longitude) {
+                    (async () => {
+                      try {
+                        const syncInRes = await ApiConfig.authorizedFetch(
+                          '/attendance/check-in',
+                          {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              userId,
+                              employeeId: userId,
+                              latitude: localRec.latitude,
+                              longitude: localRec.longitude,
+                              gps_accuracy_m: localRec.accuracy || 10,
+                              check_in_photo: localRec.checkInPhoto,
+                              location_name: localRec.checkInGps || `GPS: ${Number(localRec.latitude).toFixed(4)}, ${Number(localRec.longitude).toFixed(4)}`,
+                              check_in_at: localRec.checkInAtIso,
+                            }),
+                          },
+                          { overrideUserId: userId },
+                        );
+                        if (syncInRes.ok && localRec.checkedOut && !localRec.isCheckOutSyncedWithServer && localRec.checkOutLat && localRec.checkOutLng) {
+                          await ApiConfig.authorizedFetch(
+                            '/attendance/check-out',
+                            {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                userId,
+                                employeeId: userId,
+                                latitude: localRec.checkOutLat,
+                                longitude: localRec.checkOutLng,
+                                gps_accuracy_m: localRec.checkOutAccuracy || 12,
+                                check_out_at: localRec.checkOutAtIso,
+                              }),
+                            },
+                            { overrideUserId: userId },
+                          ).catch(() => {});
+                        }
+                      } catch {}
+                    })();
+                  }
+
+                  return;
+                }
+              }
+            } catch {}
+
+            setCheckedIn(false);
+            setCheckedOut(false);
+            setCheckInTime(null);
+            setCheckOutTime(null);
+            setCheckInGps(null);
+            setCheckOutGps(null);
+            setLateEntryNotice(null);
+            setEarlyExitNotice(null);
+          }
+        }
+      } else {
+        setSyncError(
+          res.status === 401 || res.status === 403
+            ? 'Session expired or unauthorized. Please log out and log in again.'
+            : `Unable to load attendance logs (HTTP ${res.status}). Tap Retry.`
+        );
+      }
+    } catch {
+      setSyncError('Network slow or server waking up. Tap Retry to sync attendance logs.');
+    }
+  }, [userId, todayStr, ATTENDANCE_KEY, ATTENDANCE_HISTORY_KEY]);
+
   useEffect(() => {
-    
     setCheckedIn(false);
     setCheckedOut(false);
     setCheckInTime(null);
@@ -92,8 +267,23 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
     setEarlyExitNotice(null);
     setSelfiePhoto(null);
     setAttendanceHistory([]);
+    setSyncError(null);
 
-    
+    if (userId) {
+      AsyncStorage.getItem(ATTENDANCE_HISTORY_KEY)
+        .then((raw) => {
+          if (raw) {
+            try {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                setAttendanceHistory(parsed);
+              }
+            } catch {}
+          }
+        })
+        .catch(() => {});
+    }
+
     AsyncStorage.getItem(ATTENDANCE_KEY)
       .then((raw) => {
         if (raw) {
@@ -124,168 +314,8 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
       })
       .catch(() => {});
 
-    
-    (async () => {
-      try {
-        const baseUrl = await ApiConfig.getBaseUrl();
-        const headers = await ApiConfig.getAuthHeaders(userId);
-        const res = await fetch(`${baseUrl}/attendance/my?userId=${encodeURIComponent(userId)}`, {
-          headers: { ...headers, 'x-user-id': userId },
-        });
-        if (res.ok) {
-          const list = await res.json();
-          if (Array.isArray(list)) {
-            const userRecords = list.filter((a: any) => !a.user_id || a.user_id === userId);
-            setAttendanceHistory(userRecords);
-            const todayRec = userRecords.find((a: any) => a.date === todayStr);
-
-            if (todayRec) {
-              const inTime = todayRec.check_in_at
-                ? new Date(todayRec.check_in_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                : '09:15 AM';
-              const gpsStr = todayRec.check_in_lat
-                ? `GPS: ${Number(todayRec.check_in_lat).toFixed(4)}, ${Number(todayRec.check_in_lng).toFixed(4)}`
-                : null;
-
-              setCheckedIn(true);
-              setCheckInTime(inTime);
-              if (gpsStr) setCheckInGps(gpsStr);
-
-              
-              let photoToKeep = todayRec.check_in_photo;
-              if (!photoToKeep) {
-                try {
-                  const cachedRaw = await AsyncStorage.getItem(ATTENDANCE_KEY);
-                  if (cachedRaw) {
-                    const parsed = JSON.parse(cachedRaw);
-                    photoToKeep = parsed.checkInPhoto;
-                  }
-                } catch {}
-              }
-
-              if (photoToKeep) {
-                setSelfiePhoto({
-                  uri: photoToKeep,
-                  width: 360,
-                  height: 360,
-                  base64: photoToKeep.startsWith('data:') ? photoToKeep.split(',')[1] : photoToKeep,
-                });
-              }
-
-              if (todayRec.late_minutes && todayRec.late_minutes > 0) {
-                setLateEntryNotice(`Late Entry — ${todayRec.late_minutes} minutes`);
-              }
-
-              let outTime: string | null = null;
-              if (todayRec.check_out_at) {
-                outTime = new Date(todayRec.check_out_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                setCheckedOut(true);
-                setCheckOutTime(outTime);
-                if (todayRec.early_minutes && todayRec.early_minutes > 0) {
-                  setEarlyExitNotice(`Early Punch Out — ${todayRec.early_minutes} minutes`);
-                }
-              } else {
-                setCheckedOut(false);
-                setCheckOutTime(null);
-                setEarlyExitNotice(null);
-              }
-
-              AsyncStorage.setItem(
-                ATTENDANCE_KEY,
-                JSON.stringify({
-                  checkedIn: true,
-                  checkInTime: inTime,
-                  checkInGps: gpsStr,
-                  checkInPhoto: photoToKeep,
-                  checkedOut: !!todayRec.check_out_at,
-                  checkOutTime: outTime,
-                  isSyncedWithServer: true,
-                  userId,
-                  date: todayStr,
-                }),
-              );
-            } else {
-              
-              
-              try {
-                const cachedRaw = await AsyncStorage.getItem(ATTENDANCE_KEY);
-                if (cachedRaw) {
-                  const localRec = JSON.parse(cachedRaw);
-                  if (localRec && localRec.checkedIn) {
-                    
-                    setCheckedIn(true);
-                    setCheckInTime(localRec.checkInTime);
-                    setCheckInGps(localRec.checkInGps);
-                    if (localRec.checkInPhoto) {
-                      setSelfiePhoto({
-                        uri: localRec.checkInPhoto,
-                        width: 360,
-                        height: 360,
-                        base64: localRec.checkInPhoto.startsWith('data:') ? localRec.checkInPhoto.split(',')[1] : localRec.checkInPhoto,
-                      });
-                    }
-                    if (localRec.checkedOut) {
-                      setCheckedOut(true);
-                      setCheckOutTime(localRec.checkOutTime);
-                      setCheckOutGps(localRec.checkOutGps);
-                    }
-
-                    // Only retry offline-queued check-in if we have real saved coordinates (never fake 28.5245, 77.2066)
-                    if (localRec.pendingSync && localRec.latitude && localRec.longitude) {
-                      (async () => {
-                        try {
-                          const syncInRes = await fetch(`${baseUrl}/attendance/check-in`, {
-                            method: 'POST',
-                            headers: { ...headers, 'x-user-id': userId },
-                            body: JSON.stringify({
-                              userId,
-                              employeeId: userId,
-                              latitude: localRec.latitude,
-                              longitude: localRec.longitude,
-                              gps_accuracy_m: localRec.accuracy || 10,
-                              check_in_photo: localRec.checkInPhoto,
-                              location_name: localRec.checkInGps || `GPS: ${Number(localRec.latitude).toFixed(4)}, ${Number(localRec.longitude).toFixed(4)}`,
-                              check_in_at: localRec.checkInAtIso,
-                            }),
-                          });
-                          if (syncInRes.ok && localRec.checkedOut && !localRec.isCheckOutSyncedWithServer && localRec.checkOutLat && localRec.checkOutLng) {
-                            await fetch(`${baseUrl}/attendance/check-out`, {
-                              method: 'POST',
-                              headers: { ...headers, 'x-user-id': userId },
-                              body: JSON.stringify({
-                                userId,
-                                employeeId: userId,
-                                latitude: localRec.checkOutLat,
-                                longitude: localRec.checkOutLng,
-                                gps_accuracy_m: localRec.checkOutAccuracy || 12,
-                                check_out_at: localRec.checkOutAtIso,
-                              }),
-                            }).catch(() => {});
-                          }
-                        } catch {}
-                      })();
-                    }
-
-                    return;
-                  }
-                }
-              } catch {}
-
-              
-              setCheckedIn(false);
-              setCheckedOut(false);
-              setCheckInTime(null);
-              setCheckOutTime(null);
-              setCheckInGps(null);
-              setCheckOutGps(null);
-              setLateEntryNotice(null);
-              setEarlyExitNotice(null);
-            }
-          }
-        }
-      } catch {}
-    })();
-  }, [userId, todayStr]);
+    loadAttendanceFromServer();
+  }, [userId, todayStr, ATTENDANCE_KEY, ATTENDANCE_HISTORY_KEY, loadAttendanceFromServer]);
 
   
   const handleTakeSelfie = async () => {
@@ -382,24 +412,25 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
       let lateMsg = '';
       let isSyncedWithServer = false;
       try {
-        const baseUrl = await ApiConfig.getBaseUrl();
-        const headers = await ApiConfig.getAuthHeaders(userId);
-        const res = await fetch(`${baseUrl}/attendance/check-in`, {
-          method: 'POST',
-          headers: { ...headers, 'x-user-id': userId },
-          body: JSON.stringify({
-            userId,
-            employeeId: userId,
-            latitude: lat,
-            longitude: lon,
-            gps_accuracy_m: accuracy,
-            is_mocked: isMocked,
-            check_in_photo: photoPayload,
-            location_name: `GPS: ${lat.toFixed(4)}, ${lon.toFixed(4)}`,
-            photo_key: photoKey,
-            check_in_at: checkInAtIso,
-          }),
-        });
+        const res = await ApiConfig.authorizedFetch(
+          '/attendance/check-in',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              userId,
+              employeeId: userId,
+              latitude: lat,
+              longitude: lon,
+              gps_accuracy_m: accuracy,
+              is_mocked: isMocked,
+              check_in_photo: photoPayload,
+              location_name: `GPS: ${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+              photo_key: photoKey,
+              check_in_at: checkInAtIso,
+            }),
+          },
+          { overrideUserId: userId },
+        );
 
         if (res.ok) {
           isSyncedWithServer = true;
@@ -489,21 +520,22 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
       let earlyMsg = '';
       let isCheckOutSyncedWithServer = false;
       try {
-        const baseUrl = await ApiConfig.getBaseUrl();
-        const headers = await ApiConfig.getAuthHeaders(userId);
-        const res = await fetch(`${baseUrl}/attendance/check-out`, {
-          method: 'POST',
-          headers: { ...headers, 'x-user-id': userId },
-          body: JSON.stringify({
-            userId,
-            employeeId: userId,
-            latitude: lat,
-            longitude: lon,
-            gps_accuracy_m: accuracy,
-            photo_key: `photo_att_out_${Date.now()}`,
-            check_out_at: checkOutAtIso,
-          }),
-        });
+        const res = await ApiConfig.authorizedFetch(
+          '/attendance/check-out',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              userId,
+              employeeId: userId,
+              latitude: lat,
+              longitude: lon,
+              gps_accuracy_m: accuracy,
+              photo_key: `photo_att_out_${Date.now()}`,
+              check_out_at: checkOutAtIso,
+            }),
+          },
+          { overrideUserId: userId },
+        );
         if (res.ok) {
           isCheckOutSyncedWithServer = true;
           const data = await res.json();
@@ -635,9 +667,44 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
         </View>
 
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>My Attendance History</Text>
-          <Text style={styles.headerSub}>Punch-in/out records, working duration &amp; compliance</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.headerTitle}>My Attendance History</Text>
+              <Text style={styles.headerSub}>Punch-in/out records, working duration &amp; compliance</Text>
+            </View>
+            <TouchableOpacity
+              onPress={async () => {
+                setIsRefreshingHistory(true);
+                await loadAttendanceFromServer();
+                setIsRefreshingHistory(false);
+              }}
+              disabled={isRefreshingHistory}
+              style={{ backgroundColor: '#1E293B', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                {isRefreshingHistory ? 'Syncing...' : 'Refresh'}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
+
+        {syncError && (
+          <View style={{ marginBottom: 12, padding: 12, borderRadius: 10, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <Text style={{ flex: 1, fontSize: 12, fontWeight: '600', color: '#991B1B' }}>
+              {syncError}
+            </Text>
+            <TouchableOpacity
+              onPress={async () => {
+                setIsRefreshingHistory(true);
+                await loadAttendanceFromServer();
+                setIsRefreshingHistory(false);
+              }}
+              style={{ backgroundColor: '#DC2626', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {attendanceHistory.length === 0 ? (
           <View style={{ backgroundColor: '#FFFFFF', padding: 28, borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0', alignItems: 'center' }}>

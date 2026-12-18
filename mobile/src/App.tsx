@@ -146,45 +146,31 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const unsubscribe = ApiConfig.onSessionInvalidated(() => {
+      setCurrentUser((prev) => {
+        if (!prev) return null;
+        Alert.alert(
+          'Session Expired',
+          'Your login session expired or was reset on the server. Please log in again to load your tasks and attendance.'
+        );
+        return null;
+      });
+      seenTaskIdsRef.current.clear();
+      seenNotifIdsRef.current.clear();
+      isFirstGlobalSyncRef.current = true;
+      unregisterBackgroundSyncAsync().catch(() => {});
+      AsyncStorage.removeItem(SESSION_KEY).catch(() => {});
+      AsyncStorage.removeItem('@ahtri_cached_user_session').catch(() => {});
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
     AsyncStorage.getItem(SESSION_KEY)
       .then(async (saved) => {
         if (saved) {
           try {
             const user = JSON.parse(saved);
-            if (user?.token) {
-              const baseUrl = await ApiConfig.getBaseUrl();
-              const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 6000);
-              const checkRes = await fetch(`${baseUrl}/auth/me`, {
-                headers: {
-                  Authorization: `Bearer ${user.token}`,
-                  'Content-Type': 'application/json',
-                },
-                signal: controller.signal,
-              }).catch(() => null);
-              clearTimeout(timer);
-
-              if (checkRes && (checkRes.status === 401 || checkRes.status === 403)) {
-                if (user?.refresh_token) {
-                  await ApiConfig.setRefreshToken(user.refresh_token);
-                }
-                const refreshedToken = await ApiConfig.refreshSession();
-                if (refreshedToken) {
-                  user.token = refreshedToken;
-                  const latestRefresh = await ApiConfig.getRefreshToken();
-                  if (latestRefresh) user.refresh_token = latestRefresh;
-                } else {
-                  // Server revoked token or user was logged out -> kick back to login screen
-                  await AsyncStorage.removeItem(SESSION_KEY);
-                  await AsyncStorage.removeItem('@ahtri_cached_user_session');
-                  await ApiConfig.clearSession();
-                  setCurrentUser(null);
-                  setIsLoadingSession(false);
-                  return;
-                }
-              }
-            }
-            setCurrentUser(user);
             if (user?.token) {
               await ApiConfig.setToken(user.token);
             }
@@ -192,6 +178,32 @@ export default function App() {
               await ApiConfig.setRefreshToken(user.refresh_token);
             }
             await ApiConfig.setUser(user);
+
+            if (user?.token) {
+              const checkRes = await ApiConfig.authorizedFetch('/auth/me', { method: 'GET' }, {
+                overrideUserId: user.id,
+                maxRetries: 2,
+                timeoutMs: 25000,
+              }).catch(() => null);
+
+              if (checkRes && (checkRes.status === 401 || checkRes.status === 403)) {
+                // Server revoked session even after refresh attempt -> return cleanly to Login
+                await AsyncStorage.removeItem(SESSION_KEY);
+                await AsyncStorage.removeItem('@ahtri_cached_user_session');
+                await ApiConfig.clearSession();
+                setCurrentUser(null);
+                setIsLoadingSession(false);
+                return;
+              }
+
+              const latestToken = await ApiConfig.getToken();
+              const latestRefresh = await ApiConfig.getRefreshToken();
+              if (latestToken) user.token = latestToken;
+              if (latestRefresh) user.refresh_token = latestRefresh;
+              await ApiConfig.setUser(user);
+              await AsyncStorage.setItem(SESSION_KEY, JSON.stringify(user)).catch(() => {});
+            }
+            setCurrentUser(user);
           } catch {
             setCurrentUser(null);
           }
@@ -283,9 +295,7 @@ export default function App() {
     const checkLeaveDecisions = async () => {
       if (AppState.currentState !== 'active') return;
       try {
-        const baseUrl = await ApiConfig.getBaseUrl();
-        const headers = await ApiConfig.getAuthHeaders();
-        const res = await fetch(`${baseUrl}/leave/my`, { headers });
+        const res = await ApiConfig.authorizedFetch('/leave/my');
         if ((res.status === 401 || res.status === 403) && isMounted) {
           performLogout();
           return;
@@ -380,11 +390,10 @@ export default function App() {
       if (isSyncingTasksRef.current || !isMounted || AppState.currentState !== 'active') return;
       isSyncingTasksRef.current = true;
       try {
-        const baseUrl = await ApiConfig.getBaseUrl();
-        const headers = await ApiConfig.getAuthHeaders();
-
         // A. Sync tasks assigned to this MR
-        const tasksRes = await fetch(`${baseUrl}/tasks?mr_id=${encodeURIComponent(currentUserId)}`, { headers });
+        const tasksRes = await ApiConfig.authorizedFetch(`/tasks?mr_id=${encodeURIComponent(currentUserId)}`, { method: 'GET' }, {
+          overrideUserId: currentUserId,
+        });
         if ((tasksRes.status === 401 || tasksRes.status === 403) && isMounted) {
           performLogout();
           return;
@@ -426,7 +435,9 @@ export default function App() {
         }
 
         // B. Sync server push notifications (e.g. stock reminders)
-        const notifsRes = await fetch(`${baseUrl}/notifications/my?unread=true`, { headers });
+        const notifsRes = await ApiConfig.authorizedFetch('/notifications/my?unread=true', { method: 'GET' }, {
+          overrideUserId: currentUserId,
+        });
         if (notifsRes.ok && isMounted) {
           const notifsData = await notifsRes.json();
           if (Array.isArray(notifsData)) {
@@ -443,10 +454,9 @@ export default function App() {
                   id: notif.id,
                 });
 
-                fetch(`${baseUrl}/notifications/read/${encodeURIComponent(notif.id)}`, {
+                ApiConfig.authorizedFetch(`/notifications/read/${encodeURIComponent(notif.id)}`, {
                   method: 'PATCH',
-                  headers,
-                }).catch(() => {});
+                }, { overrideUserId: currentUserId }).catch(() => {});
               }
             }
             await AsyncStorage.setItem(
@@ -608,7 +618,6 @@ export default function App() {
   };
 
   const handleLoginSuccess = async (user: LoggedInUser) => {
-    setCurrentUser(user);
     try {
       if (user.token) {
         await ApiConfig.setToken(user.token);
@@ -618,10 +627,11 @@ export default function App() {
       }
       await ApiConfig.setUser(user);
       await AsyncStorage.setItem(SESSION_KEY, JSON.stringify(user));
-      NotificationService.registerForRemotePushNotifications(user.id).catch(() => {});
     } catch {
-      // Storage fallback
+      // Storage fallback — memory tokens in ApiConfig are already populated
     }
+    setCurrentUser(user);
+    NotificationService.registerForRemotePushNotifications(user.id).catch(() => {});
   };
 
   const handleForceResync = async () => {

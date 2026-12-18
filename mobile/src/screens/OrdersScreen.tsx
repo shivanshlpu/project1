@@ -118,10 +118,12 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 
   const loadHqStock = useCallback(async () => {
     try {
-      const baseUrl = await ApiConfig.getBaseUrl();
-      const headers = await ApiConfig.getAuthHeaders(currentUserId);
       const hq = currentUserHqId || 'hq-shahdol';
-      const res = await fetch(`${baseUrl}/inventory/hq-stock?hq_id=${encodeURIComponent(hq)}`, { headers });
+      const res = await ApiConfig.authorizedFetch(
+        `/inventory/hq-stock?hq_id=${encodeURIComponent(hq)}`,
+        { method: 'GET' },
+        { overrideUserId: currentUserId },
+      );
       if (res.ok) {
         const data = await res.json();
         const map: Record<string, any> = {};
@@ -157,10 +159,9 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 
   const fetchOrders = useCallback(async () => {
     try {
-      const baseUrl = await ApiConfig.getBaseUrl();
-      const headers = await ApiConfig.getAuthHeaders(currentUserId);
-
-      const res = await fetch(`${baseUrl}/orders`, { headers });
+      const res = await ApiConfig.authorizedFetch('/orders', { method: 'GET' }, {
+        overrideUserId: currentUserId,
+      });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) {

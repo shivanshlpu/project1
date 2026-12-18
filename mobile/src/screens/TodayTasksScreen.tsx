@@ -111,6 +111,7 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
 }) => {
   
   const [allTasks, setAllTasks] = useState<MobileTaskItem[]>([]);
+  const [syncError, setSyncError] = useState<string | null>(null);
   
   const [hqStockMap, setHqStockMap] = useState<Record<string, any>>({});
   const [dynamicMedicines, setDynamicMedicines] = useState<any[]>([]);
@@ -166,9 +167,7 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
   useEffect(() => {
     (async () => {
       try {
-        const baseUrl = await ApiConfig.getBaseUrl();
-        const headers = await ApiConfig.getAuthHeaders();
-        const res = await fetch(`${baseUrl}/inventory/hqs`, { headers });
+        const res = await ApiConfig.authorizedFetch('/inventory/hqs');
         if (res.ok) {
           const list = await res.json();
           if (Array.isArray(list) && list.length > 0) {
@@ -181,11 +180,9 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
 
   const loadHqStock = async (targetHqId?: string) => {
     try {
-      const baseUrl = await ApiConfig.getBaseUrl();
-      const headers = await ApiConfig.getAuthHeaders();
       // An MR can ONLY see their assigned HQ stock
       const hq = currentUserHqId || targetHqId || activeHqId || 'HQ-KOT-001';
-      const res = await fetch(`${baseUrl}/inventory/hq-stock?hq_id=${encodeURIComponent(hq)}`, { headers });
+      const res = await ApiConfig.authorizedFetch(`/inventory/hq-stock?hq_id=${encodeURIComponent(hq)}`);
       if (res.ok) {
         const data = await res.json();
         const displayHqId = currentUserHqId || data.hq_id || 'HQ-KOT-001';
@@ -388,14 +385,28 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
   }, [currentUserId]);
 
   
-  const fetchTasksFromBackend = async () => {
+  const restoreCachedTasks = async () => {
     try {
-      const baseUrl = await ApiConfig.getBaseUrl();
-      const headers = await ApiConfig.getAuthHeaders();
-      const res = await fetch(`${baseUrl}/tasks?mr_id=${currentUserId}`, {
-        headers,
-      });
+      const raw = await AsyncStorage.getItem(`@ahtri_all_tasks_cache_${currentUserId}`);
+      if (raw) {
+        const cached = JSON.parse(raw);
+        if (Array.isArray(cached) && cached.length > 0) {
+          setAllTasks(cached);
+        }
+      }
+    } catch {}
+  };
+
+  const fetchTasksFromBackend = async () => {
+    if (!currentUserId) return;
+    try {
+      const res = await ApiConfig.authorizedFetch(
+        `/tasks?mr_id=${encodeURIComponent(currentUserId)}`,
+        { method: 'GET' },
+        { overrideUserId: currentUserId }
+      );
       if (res.ok) {
+        setSyncError(null);
         const data = await res.json();
         if (Array.isArray(data)) {
           
@@ -540,18 +551,17 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
 
           setAllTasks(finalTasks);
         }
+      } else {
+        setSyncError(
+          res.status === 401 || res.status === 403
+            ? 'Session expired or unauthorized. Please log out and log in again.'
+            : `Unable to sync tasks from server (HTTP ${res.status}). Tap Retry.`
+        );
+        await restoreCachedTasks();
       }
     } catch {
-      
-      try {
-        const raw = await AsyncStorage.getItem(`@ahtri_all_tasks_cache_${currentUserId}`);
-        if (raw) {
-          const cached = JSON.parse(raw);
-          if (Array.isArray(cached) && cached.length > 0) {
-            setAllTasks(cached);
-          }
-        }
-      } catch {}
+      setSyncError('Network slow or server waking up. Showing cached tasks if available.');
+      await restoreCachedTasks();
     }
   };
 
@@ -1179,6 +1189,20 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
           </Text>
         </TouchableOpacity>
       </View>
+
+      {syncError && (
+        <View style={{ marginHorizontal: 14, marginTop: 10, padding: 12, borderRadius: 10, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <Text style={{ flex: 1, fontSize: 12, fontWeight: '600', color: '#991B1B' }}>
+            {syncError}
+          </Text>
+          <TouchableOpacity
+            onPress={() => fetchTasksFromBackend()}
+            style={{ backgroundColor: '#DC2626', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+          >
+            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* === TAB 1: TODAY'S AGENDA (ACTIVE CALLS ONLY) === */}
       {taskTab === 'AGENDA' && (

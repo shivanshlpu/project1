@@ -67,14 +67,11 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({
   
   const fetchQuota = async () => {
     try {
-      const baseUrl = await ApiConfig.getBaseUrl();
-      const headers = await ApiConfig.getAuthHeaders(currentUserId);
-      const res = await fetch(`${baseUrl}/leave/quota?mr_id=${currentUserId}`, {
-        headers: {
-          ...headers,
-          'x-user-id': currentUserId,
-        },
-      });
+      const res = await ApiConfig.authorizedFetch(
+        `/leave/quota?mr_id=${encodeURIComponent(currentUserId)}`,
+        { method: 'GET' },
+        { overrideUserId: currentUserId },
+      );
       if (res.ok) {
         const data = await res.json();
         if (data && data.casual && data.sick && data.earned) {
@@ -119,13 +116,8 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({
   const fetchMyLeaves = async () => {
     setIsLoadingHistory(true);
     try {
-      const baseUrl = await ApiConfig.getBaseUrl();
-      const headers = await ApiConfig.getAuthHeaders();
-      const res = await fetch(`${baseUrl}/leave/my`, {
-        headers: {
-          ...headers,
-          'x-user-id': currentUserId,
-        },
+      const res = await ApiConfig.authorizedFetch('/leave/my', { method: 'GET' }, {
+        overrideUserId: currentUserId,
       });
       if (res.ok) {
         const data = await res.json();
