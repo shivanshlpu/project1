@@ -733,13 +733,13 @@ export class TasksService {
     const targetManagers = managers.length > 0 ? managers : [{ id: 'usr-admin-01' }];
 
     targetManagers.forEach((m) => {
-      this.db.notifications.unshift({
-        id: `notif-${uuidv4().substring(0, 8)}`,
-        user_id: m.id,
-        title: `Duty Completed: ${task.location_name || task.title}`,
-        body: `${mrName} has completed the call at ${task.location_name || 'Designated Location'}.${dto.outcome ? ` Feedback: "${dto.outcome.slice(0, 70)}"` : ''}`,
-        type: 'TASK_COMPLETED' as any,
-        data_json: {
+      this.notificationsService.sendPushNotification(
+        m.id,
+        `Duty Completed: ${task.location_name || task.title}`,
+        `${mrName} has completed the call at ${task.location_name || 'Designated Location'}.${dto.outcome ? ` Feedback: "${dto.outcome.slice(0, 70)}"` : ''}`,
+        {
+          type: 'TASK_COMPLETED',
+          channelId: 'ahtri_tasks',
           task_id: task.id,
           task_title: task.title,
           mr_name: mrName,
@@ -748,8 +748,7 @@ export class TasksService {
           orders_count: dto.orders?.length || 0,
           completed_at: task.completed_at,
         },
-        created_at: task.completed_at,
-      });
+      );
     });
 
     await this.db.persistTask(task);

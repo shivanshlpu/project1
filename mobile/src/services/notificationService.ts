@@ -204,50 +204,17 @@ export const NotificationService = {
     try {
       if (Platform.OS === 'web') return;
 
-      // Cancel previous scheduled stock reminders to prevent duplicates
+      // Daily Morning (10:00 AM IST) & Evening (5:30 PM IST) stock reminders are now dispatched
+      // server-side via Firebase FCM so they arrive reliably even when the app is closed.
+      // Clear any stale local scheduled alarms so users never receive duplicate notifications.
       const scheduled = await Notifications.getAllScheduledNotificationsAsync();
       for (const notif of scheduled) {
         if (notif.content?.data?.type === 'STOCK_REMINDER') {
           await Notifications.cancelScheduledNotificationAsync(notif.identifier);
         }
       }
-
-      // 1. Morning Stock Check (10:00 AM daily)
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: '📦 Daily Stock Check Reminder',
-          body: 'Good morning! Please verify and update stock levels for your assigned headquarters.',
-          sound: 'default',
-          data: { type: 'STOCK_REMINDER', channelId: 'ahtri_stock' },
-          priority: Notifications.AndroidNotificationPriority.HIGH,
-          ...(Platform.OS === 'android' ? { channelId: 'ahtri_stock' } : {}),
-        },
-        trigger: {
-          hour: 10,
-          minute: 0,
-          repeats: true,
-        },
-      });
-
-      // 2. Evening Closing Stock Check (5:30 PM daily)
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: '📋 Evening Closing Stock Reminder',
-          body: 'Field duties closing: Please review today’s orders and submit pending stock updates.',
-          sound: 'default',
-          data: { type: 'STOCK_REMINDER', channelId: 'ahtri_stock' },
-          priority: Notifications.AndroidNotificationPriority.HIGH,
-          ...(Platform.OS === 'android' ? { channelId: 'ahtri_stock' } : {}),
-        },
-        trigger: {
-          hour: 17,
-          minute: 30,
-          repeats: true,
-        },
-      });
-      console.log('[NotificationService] Scheduled daily stock reminders for 10:00 AM and 5:30 PM');
     } catch (err: any) {
-      console.warn('[NotificationService] Failed to schedule daily stock reminders:', err?.message);
+      console.warn('[NotificationService] Failed to clear legacy local stock reminders:', err?.message);
     }
   },
 
@@ -316,16 +283,14 @@ export const NotificationService = {
         return null;
       }
 
-      const baseUrl = await ApiConfig.getBaseUrl();
-      const headers = await ApiConfig.getAuthHeaders();
-      const res = await fetch(`${baseUrl}/notifications/register-device`, {
-        method: 'POST',
-        headers: {
-          ...headers,
-          'Content-Type': 'application/json',
+      const res = await ApiConfig.authorizedFetch(
+        '/notifications/register-device',
+        {
+          method: 'POST',
+          body: JSON.stringify({ fcm_token: pushToken }),
         },
-        body: JSON.stringify({ fcm_token: pushToken }),
-      });
+        { overrideUserId: userId },
+      );
 
       if (res.ok) {
         await AsyncStorage.setItem(`@ahtri_registered_push_token_${userId}`, pushToken).catch(() => {});

@@ -571,6 +571,7 @@ export class AuthService {
 
     // Security requirement: Refresh token rotation MUST invalidate previous token!
     this.db.refreshTokens.delete(token);
+    this.db.deleteRefreshToken(token).catch(() => {});
     return this.generateAuthPayload(user);
   }
 
@@ -579,6 +580,7 @@ export class AuthService {
     if (refreshToken && this.db.refreshTokens.has(refreshToken)) {
       tokenUserId = this.db.refreshTokens.get(refreshToken)?.userId;
       this.db.refreshTokens.delete(refreshToken);
+      this.db.deleteRefreshToken(refreshToken).catch(() => {});
     }
     const cleanId = identifier?.trim().toLowerCase();
     const resolvedUserId = userId || tokenUserId;
@@ -596,6 +598,9 @@ export class AuthService {
         }
       }
       this.db.fcmTokens.delete(user.id);
+      this.db.deleteUserRefreshTokens(user.id).catch(() => {});
+      this.db.deleteFcmToken(user.id).catch(() => {});
+      this.db.syncUserLoggedOutState(user.id, true).catch(() => {});
       // IMPORTANT: DO NOT clear user.device_id or user.device_bound_at!
       // The hardware binding remains locked to this authorized device permanently
       // until an Administrator explicitly resets the device lock.
@@ -848,6 +853,8 @@ export class AuthService {
       expiresAt: refreshExpiresAt,
     });
     this.db.persistToDisk();
+    this.db.persistRefreshToken(refreshToken, user.id, refreshExpiresAt).catch(() => {});
+    this.db.syncUserLoggedOutState(user.id, false).catch(() => {});
 
     return {
       access_token: accessToken,

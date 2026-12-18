@@ -501,18 +501,8 @@ export class OrdersService {
           admin.id,
           adminTitle,
           adminMsg,
-          { orderId: newOrder.id, hqId: effectiveHqId, type: 'STOCK_ALERT' },
+          { orderId: newOrder.id, hqId: effectiveHqId, summary: stockCheck.warning_summary, type: 'STOCK_ALERT' },
         );
-        this.db.notifications.unshift({
-          id: `notif-${uuidv4().substring(0, 8)}`,
-          user_id: admin.id,
-          title: adminTitle,
-          body: adminMsg,
-          type: 'STOCK_ALERT' as any,
-          data_json: { orderId: newOrder.id, hqId: effectiveHqId, summary: stockCheck.warning_summary },
-          read_at: undefined,
-          created_at: new Date().toISOString(),
-        });
       });
 
       // 2. Alert MR
@@ -525,18 +515,8 @@ export class OrdersService {
         user.id,
         mrTitle,
         mrMsg,
-        { orderId: newOrder.id, hqId: effectiveHqId, type: 'STOCK_ALERT' },
+        { orderId: newOrder.id, hqId: effectiveHqId, summary: stockCheck.warning_summary, type: 'STOCK_ALERT' },
       );
-      this.db.notifications.unshift({
-        id: `notif-${uuidv4().substring(0, 8)}`,
-        user_id: user.id,
-        title: mrTitle,
-        body: mrMsg,
-        type: 'STOCK_ALERT' as any,
-        data_json: { orderId: newOrder.id, hqId: effectiveHqId, summary: stockCheck.warning_summary },
-        read_at: undefined,
-        created_at: new Date().toISOString(),
-      });
     }
 
     return newOrder;
@@ -665,18 +645,8 @@ export class OrdersService {
           admin.id,
           adminTitle,
           adminMsg,
-          { orderId: newOrder.id, hqId: effectiveHqId, type: 'STOCK_ALERT' },
+          { orderId: newOrder.id, hqId: effectiveHqId, summary: stockCheck.warning_summary, type: 'STOCK_ALERT' },
         );
-        this.db.notifications.unshift({
-          id: `notif-${uuidv4().substring(0, 8)}`,
-          user_id: admin.id,
-          title: adminTitle,
-          body: adminMsg,
-          type: 'STOCK_ALERT' as any,
-          data_json: { orderId: newOrder.id, hqId: effectiveHqId, summary: stockCheck.warning_summary },
-          read_at: undefined,
-          created_at: new Date().toISOString(),
-        });
       });
 
       // 2. Alert MR
@@ -690,18 +660,8 @@ export class OrdersService {
         mrUserId,
         mrTitle,
         mrMsg,
-        { orderId: newOrder.id, hqId: effectiveHqId, type: 'STOCK_ALERT' },
+        { orderId: newOrder.id, hqId: effectiveHqId, summary: stockCheck.warning_summary, type: 'STOCK_ALERT' },
       );
-      this.db.notifications.unshift({
-        id: `notif-${uuidv4().substring(0, 8)}`,
-        user_id: mrUserId,
-        title: mrTitle,
-        body: mrMsg,
-        type: 'STOCK_ALERT' as any,
-        data_json: { orderId: newOrder.id, hqId: effectiveHqId, summary: stockCheck.warning_summary },
-        read_at: undefined,
-        created_at: new Date().toISOString(),
-      });
     }
 
     return newOrder;

@@ -1,4 +1,18 @@
-import { Injectable, Controller, Post, Get, Patch, Body, Param, Query, UseGuards, Module } from '@nestjs/common';
+import {
+  Injectable,
+  Controller,
+  Post,
+  Get,
+  Patch,
+  Body,
+  Param,
+  Query,
+  UseGuards,
+  Module,
+  Global,
+  OnModuleInit,
+  OnModuleDestroy,
+} from '@nestjs/common';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getMessaging, Messaging } from 'firebase-admin/messaging';
 import { DatabaseService } from '../../database/database.service';
@@ -20,10 +34,144 @@ export class UnregisterDeviceDto {
 }
 
 @Injectable()
-export class NotificationsService {
+export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   private firebaseWarnedMissing = false;
+  private reminderInterval: NodeJS.Timeout | null = null;
+  private initialTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly db: DatabaseService) {}
+
+  onModuleInit() {
+    if (process.env.NODE_ENV === 'test') return;
+    this.initialTimer = setTimeout(() => {
+      this.checkScheduledStockReminders().catch(() => {});
+    }, 15000);
+    if (typeof this.initialTimer.unref === 'function') this.initialTimer.unref();
+
+    this.reminderInterval = setInterval(() => {
+      this.checkScheduledStockReminders().catch(() => {});
+    }, 60000);
+    if (typeof this.reminderInterval.unref === 'function') this.reminderInterval.unref();
+  }
+
+  onModuleDestroy() {
+    if (this.initialTimer) {
+      clearTimeout(this.initialTimer);
+      this.initialTimer = null;
+    }
+    if (this.reminderInterval) {
+      clearInterval(this.reminderInterval);
+      this.reminderInterval = null;
+    }
+  }
+
+  private getIstNowParts(now: Date = new Date()): { dateStr: string; hour: number; minute: number } {
+    try {
+      const formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+      const parts = formatter.formatToParts(now);
+      const get = (t: string) => parts.find((p) => p.type === t)?.value || '';
+      const dateStr = `${get('year')}-${get('month')}-${get('day')}`;
+      const hour = parseInt(get('hour'), 10) || 0;
+      const minute = parseInt(get('minute'), 10) || 0;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        return { dateStr, hour: hour === 24 ? 0 : hour, minute };
+      }
+    } catch {}
+    const ist = new Date(now.getTime() + 330 * 60 * 1000);
+    return {
+      dateStr: ist.toISOString().split('T')[0],
+      hour: ist.getUTCHours(),
+      minute: ist.getUTCMinutes(),
+    };
+  }
+
+  public async checkScheduledStockReminders(now: Date = new Date()): Promise<number> {
+    const { dateStr, hour, minute } = this.getIstNowParts(now);
+    const totalMinutes = hour * 60 + minute;
+
+    let scheduleKey = '';
+    let title = '';
+    let body = '';
+
+    // Morning Field & Stock Reminder window: 10:00 AM - 10:30 AM IST
+    if (totalMinutes >= 10 * 60 && totalMinutes <= 10 * 60 + 30) {
+      scheduleKey = `STOCK_MORNING_${dateStr}`;
+      title = '📦 Daily Stock Check Reminder';
+      body = 'Good morning! Start your field duties and verify stock levels for your assigned headquarters.';
+    } else if (totalMinutes >= 17 * 60 + 30 && totalMinutes <= 18 * 60) {
+      // Evening Closing Stock Reminder window: 5:30 PM - 6:00 PM IST
+      scheduleKey = `STOCK_EVENING_${dateStr}`;
+      title = '📋 Evening Closing Stock Reminder';
+      body = 'Field duties closing: Please review today’s orders and submit pending stock updates.';
+    } else {
+      return 0;
+    }
+
+    return this.broadcastToRoles(
+      ['MR'],
+      title,
+      body,
+      { type: 'STOCK_REMINDER', channelId: 'ahtri_stock', scheduleKey },
+      scheduleKey,
+    );
+  }
+
+  public async broadcastAppUpdate(version: string, downloadUrl?: string): Promise<number> {
+    const cleanVer = String(version || '').trim();
+    if (!cleanVer) return 0;
+    const dedupeKey = `APP_UPDATE_${cleanVer}`;
+    return this.broadcastToRoles(
+      ['MR'],
+      `🚀 New Update Available (v${cleanVer})`,
+      `A new version of AHTRI FFA Mobile (v${cleanVer}) is ready. Tap to download and install now!`,
+      {
+        type: 'APP_UPDATE',
+        channelId: 'ahtri_updates',
+        version: cleanVer,
+        ...(downloadUrl ? { downloadUrl } : {}),
+        scheduleKey: dedupeKey,
+      },
+      dedupeKey,
+    );
+  }
+
+  public async broadcastToRoles(
+    roles: string[],
+    title: string,
+    body: string,
+    data: Record<string, any> = {},
+    dedupeKey?: string,
+  ): Promise<number> {
+    const roleSet = new Set(roles);
+    const recipients = this.db.users.filter(
+      (u) => roleSet.has(u.role) && u.status === 'ACTIVE' && !u.deleted_at,
+    );
+    let sentCount = 0;
+    for (const user of recipients) {
+      if (dedupeKey) {
+        const alreadySent = this.db.notifications.some(
+          (n) =>
+            n.user_id === user.id &&
+            (n.data_json?.scheduleKey === dedupeKey || n.data_json?.dedupeKey === dedupeKey),
+        );
+        if (alreadySent) continue;
+      }
+      await this.sendPushNotification(user.id, title, body, {
+        ...data,
+        ...(dedupeKey ? { dedupeKey } : {}),
+      });
+      sentCount++;
+    }
+    return sentCount;
+  }
 
   private getFirebaseMessaging(): Messaging | null {
     try {
@@ -74,6 +222,7 @@ export class NotificationsService {
 
     this.db.fcmTokens.set(userId, cleanToken);
     this.db.persistToDisk();
+    this.db.persistFcmToken(userId, cleanToken).catch(() => {});
     console.log(`[Push] Native FCM token registered for user ${userId}: ${cleanToken.substring(0, 16)}...`);
     return { message: 'FCM device token registered successfully', registered: true };
   }
@@ -94,6 +243,7 @@ export class NotificationsService {
     }
     if (removed) {
       this.db.persistToDisk();
+      this.db.deleteFcmToken(userId, cleanToken || undefined).catch(() => {});
     }
     return { message: 'Device token unregistered', unregistered: removed };
   }
@@ -125,6 +275,7 @@ export class NotificationsService {
         });
     }
     this.db.persistToDisk();
+    this.db.markNotificationReadInSupabase(userId, now, notifId).catch(() => {});
     return { success: true, timestamp: now };
   }
 
@@ -144,6 +295,7 @@ export class NotificationsService {
       this.db.notifications.pop();
     }
     this.db.persistToDisk();
+    this.db.persistNotification(notif).catch(() => {});
 
     // 2. Resolve appropriate Android Notification Channel
     const channelId =
@@ -205,6 +357,7 @@ export class NotificationsService {
       ) {
         this.db.fcmTokens.delete(userId);
         this.db.persistToDisk();
+        this.db.deleteFcmToken(userId).catch(() => {});
       }
     }
 
@@ -243,6 +396,7 @@ export class NotificationsController {
   }
 }
 
+@Global()
 @Module({
   controllers: [NotificationsController],
   providers: [NotificationsService],

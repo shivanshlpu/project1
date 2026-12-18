@@ -3,9 +3,11 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../../database/database.service';
+import { NotificationsService } from '../notifications/notifications.module';
 import {
   CreateZoneDto,
   CreateRegionDto,
@@ -20,7 +22,27 @@ import { encodeBatchInAddress } from '../locations/locations.service';
 
 @Injectable()
 export class TerritoriesService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly notificationsService?: NotificationsService,
+  ) {}
+
+  private notifyBatchEvent(userId: string, title: string, body: string, type: string, batchId: string) {
+    if (this.notificationsService) {
+      this.notificationsService
+        .sendPushNotification(userId, title, body, { type, channelId: 'ahtri_approvals', batchId })
+        .catch(() => {});
+      return;
+    }
+    this.db.notifications.push({
+      id: `notif-${uuidv4().substring(0, 8)}`,
+      user_id: userId,
+      type: type as any,
+      title,
+      body,
+      created_at: new Date().toISOString(),
+    });
+  }
 
   
   async getZones() {
@@ -646,14 +668,13 @@ export class TerritoriesService {
     if (user?.role === 'MR' || newBatch.status === 'PENDING_APPROVAL') {
       try {
         const superAdmin = this.db.users.find((u) => u.role === 'SUPER_ADMIN' || u.role === 'ADMIN');
-        this.db.notifications.push({
-          id: `notif-${uuidv4().substring(0, 8)}`,
-          user_id: superAdmin?.id || 'usr-admin-01',
-          type: 'ROUTE_BATCH_REQUEST',
-          title: 'New Route Batch Proposed',
-          body: `MR ${user?.name || newBatch.mr_name || 'Representative'} submitted a new itinerary batch [${newBatch.batch_code}] ${newBatch.name} (${newBatch.distance_km} km) for approval.`,
-          created_at: new Date().toISOString(),
-        });
+        this.notifyBatchEvent(
+          superAdmin?.id || 'usr-admin-01',
+          'New Route Batch Proposed',
+          `MR ${user?.name || newBatch.mr_name || 'Representative'} submitted a new itinerary batch [${newBatch.batch_code}] ${newBatch.name} (${newBatch.distance_km} km) for approval.`,
+          'ROUTE_BATCH_REQUEST',
+          newBatch.id,
+        );
       } catch {}
     }
 
@@ -827,14 +848,13 @@ export class TerritoriesService {
         }
       }
       try {
-        this.db.notifications.push({
-          id: `notif-${uuidv4().substring(0, 8)}`,
-          user_id: batch.mr_id,
-          type: 'ROUTE_BATCH_APPROVED',
-          title: 'Route Batch Approved',
-          body: `Your proposed itinerary batch [${batch.batch_code}] ${batch.name} (${batch.distance_km} km) has been approved by ${approverUser?.name || 'Admin'} and is now active.`,
-          created_at: new Date().toISOString(),
-        });
+        this.notifyBatchEvent(
+          batch.mr_id,
+          'Route Batch Approved',
+          `Your proposed itinerary batch [${batch.batch_code}] ${batch.name} (${batch.distance_km} km) has been approved by ${approverUser?.name || 'Admin'} and is now active.`,
+          'ROUTE_BATCH_APPROVED',
+          batch.id,
+        );
       } catch {}
     }
 
@@ -855,14 +875,13 @@ export class TerritoriesService {
 
     if (batch.mr_id) {
       try {
-        this.db.notifications.push({
-          id: `notif-${uuidv4().substring(0, 8)}`,
-          user_id: batch.mr_id,
-          type: 'ROUTE_BATCH_REJECTED',
-          title: 'Route Batch Declined',
-          body: `Your proposed itinerary batch [${batch.batch_code}] ${batch.name} was declined. Reason: ${reason || 'Does not conform to company circuit guidelines.'}`,
-          created_at: new Date().toISOString(),
-        });
+        this.notifyBatchEvent(
+          batch.mr_id,
+          'Route Batch Declined',
+          `Your proposed itinerary batch [${batch.batch_code}] ${batch.name} was declined. Reason: ${reason || 'Does not conform to company circuit guidelines.'}`,
+          'ROUTE_BATCH_REJECTED',
+          batch.id,
+        );
       } catch {}
     }
 

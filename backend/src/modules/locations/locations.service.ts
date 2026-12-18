@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException, ForbiddenException, OnModuleInit } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, OnModuleInit, Optional } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../../database/database.service';
 import { CreateLocationDto } from './dto/locations.dto';
+import { NotificationsService } from '../notifications/notifications.module';
 
 export interface SavedLocation {
   id: string;
@@ -38,7 +39,10 @@ import { encodeBatchInAddress, decodeBatchFromAddress } from '../../database/loc
 export class LocationsService implements OnModuleInit {
   private locations: SavedLocation[] = [];
 
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly notificationsService?: NotificationsService,
+  ) {}
 
   async onModuleInit() {
     if (this.db.savedLocations) {
@@ -426,22 +430,31 @@ export class LocationsService implements OnModuleInit {
     }
 
     if (creatorRole === 'MR') {
-      this.db.notifications.unshift({
-        id: uuidv4(),
-        user_id: 'usr-admin-01',
-        title: 'New Location Marked by MR',
-        body: `${creatorName} marked new ${newLocation.category.toLowerCase()}: ${newLocation.clinic} at ${newLocation.address}${batchName ? ` (Batch: ${batchName})` : ''}`,
-        type: 'INFO',
-        data_json: {
-          location_id: newLocation.id,
-          latitude: newLocation.latitude,
-          longitude: newLocation.longitude,
-          category: newLocation.category,
-          batch_name: batchName,
-          mr_name: creatorName,
-        },
-        created_at: newLocation.created_at,
-      });
+      const locTitle = 'New Location Marked by MR';
+      const locBody = `${creatorName} marked new ${newLocation.category.toLowerCase()}: ${newLocation.clinic} at ${newLocation.address}${batchName ? ` (Batch: ${batchName})` : ''}`;
+      const locData = {
+        location_id: newLocation.id,
+        latitude: newLocation.latitude,
+        longitude: newLocation.longitude,
+        category: newLocation.category,
+        batch_name: batchName,
+        mr_name: creatorName,
+        type: 'NEW_LOCATION_MARKED',
+        channelId: 'ahtri_tasks',
+      };
+      if (this.notificationsService) {
+        this.notificationsService.broadcastToRoles(['SUPER_ADMIN', 'ADMIN'], locTitle, locBody, locData).catch(() => {});
+      } else {
+        this.db.notifications.unshift({
+          id: uuidv4(),
+          user_id: 'usr-admin-01',
+          title: locTitle,
+          body: locBody,
+          type: 'INFO',
+          data_json: locData,
+          created_at: newLocation.created_at,
+        });
+      }
     }
 
     this.db.persistToDisk();

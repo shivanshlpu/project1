@@ -68,7 +68,11 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   public users: User[] = [];
   public refreshTokens: Map<string, { userId: string; expiresAt: Date }> = new Map();
   public otpStore: Map<string, { otp: string; expiresAt: Date }> = new Map();
-  public fcmTokens: Map<string, string> = new Map(); 
+  public fcmTokens: Map<string, string> = new Map();
+  private hasFcmTokensTable = true;
+  private hasRefreshTokensTable = true;
+  private hasNotificationsTable = true;
+  private hasUsersLoggedOutCol = true; 
 
   public tasks: Task[] = [];
   public orders: Order[] = [];
@@ -1150,6 +1154,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
                     password_hash: ru.password_hash || this.users[idx].password_hash,
                     role: ru.role || this.users[idx].role,
                     status: ru.status || this.users[idx].status,
+                    logged_out: ru.logged_out !== undefined ? Boolean(ru.logged_out) : this.users[idx].logged_out,
                     biometric_enabled: ru.biometric_enabled ?? this.users[idx].biometric_enabled,
                     device_id: ru.device_id !== undefined ? (ru.device_id || undefined) : this.users[idx].device_id,
                     device_model: ru.device_model !== undefined ? (ru.device_model || undefined) : this.users[idx].device_model,
@@ -2395,6 +2400,9 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
           } catch (rNotice: any) {
             console.warn('[DatabaseService] Notice syncing stockage requests from Supabase:', rNotice?.message);
           }
+
+          // Sync persistent FCM tokens, refresh tokens, and notifications from Supabase (if tables exist)
+          await this.syncSessionAndNotificationTablesFromSupabase(client);
 
           // Flush synchronized state to disk store immediately
           await this.flushToDisk();
@@ -4453,5 +4461,202 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         }
       }
     }
+  }
+
+  private isMissingSchemaError(err: any): boolean {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '').toLowerCase();
+    return (
+      code === '42P01' ||
+      code === '42703' ||
+      code === 'PGRST204' ||
+      code === 'PGRST205' ||
+      msg.includes('does not exist') ||
+      msg.includes('could not find')
+    );
+  }
+
+  private async syncSessionAndNotificationTablesFromSupabase(client: any): Promise<void> {
+    try {
+      const { data: remoteFcm, error: fcmErr } = await client.from('fcm_tokens').select('*');
+      if (fcmErr) {
+        if (this.isMissingSchemaError(fcmErr)) this.hasFcmTokensTable = false;
+      } else if (Array.isArray(remoteFcm)) {
+        for (const row of remoteFcm) {
+          if (row?.user_id && row?.fcm_token) {
+            this.fcmTokens.set(row.user_id, row.fcm_token);
+          }
+        }
+        console.log(`[DatabaseService] Synced ${remoteFcm.length} FCM tokens from Supabase.`);
+      }
+    } catch {}
+
+    try {
+      const nowIso = new Date().toISOString();
+      const { data: remoteRefresh, error: rtErr } = await client
+        .from('refresh_tokens')
+        .select('*')
+        .gt('expires_at', nowIso);
+      if (rtErr) {
+        if (this.isMissingSchemaError(rtErr)) this.hasRefreshTokensTable = false;
+      } else if (Array.isArray(remoteRefresh)) {
+        for (const row of remoteRefresh) {
+          if (row?.token && row?.user_id && row?.expires_at) {
+            const exp = new Date(row.expires_at);
+            if (!isNaN(exp.getTime()) && exp.getTime() > Date.now()) {
+              this.refreshTokens.set(row.token, { userId: row.user_id, expiresAt: exp });
+            }
+          }
+        }
+        console.log(`[DatabaseService] Synced ${remoteRefresh.length} active refresh tokens from Supabase.`);
+      }
+    } catch {}
+
+    try {
+      const { data: remoteNotifs, error: nErr } = await client
+        .from('notifications')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (nErr) {
+        if (this.isMissingSchemaError(nErr)) this.hasNotificationsTable = false;
+      } else if (Array.isArray(remoteNotifs) && remoteNotifs.length > 0) {
+        const byId = new Map(this.notifications.map((n) => [n.id, n]));
+        for (const rn of remoteNotifs) {
+          if (!rn?.id) continue;
+          const existing = byId.get(rn.id);
+          byId.set(rn.id, {
+            ...(existing || {}),
+            id: rn.id,
+            user_id: rn.user_id,
+            type: rn.type || 'GENERAL',
+            title: rn.title,
+            body: rn.body,
+            data_json: rn.data_json || {},
+            read_at: rn.read_at || existing?.read_at,
+            created_at: rn.created_at || existing?.created_at || new Date().toISOString(),
+          });
+        }
+        this.notifications = Array.from(byId.values())
+          .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
+          .slice(0, 500);
+        console.log(`[DatabaseService] Synced ${remoteNotifs.length} notifications from Supabase.`);
+      }
+    } catch {}
+  }
+
+  public async persistFcmToken(userId: string, fcmToken: string): Promise<void> {
+    if (!this.supabase?.isConnected || !this.hasFcmTokensTable) return;
+    const client = this.supabase.getClient();
+    if (!client) return;
+    try {
+      const { error } = await client.from('fcm_tokens').upsert(
+        { user_id: userId, fcm_token: fcmToken, updated_at: new Date().toISOString() },
+        { onConflict: 'user_id' },
+      );
+      if (error && this.isMissingSchemaError(error)) this.hasFcmTokensTable = false;
+    } catch {}
+  }
+
+  public async deleteFcmToken(userId?: string, fcmToken?: string): Promise<void> {
+    if (!this.supabase?.isConnected || !this.hasFcmTokensTable) return;
+    const client = this.supabase.getClient();
+    if (!client) return;
+    try {
+      if (userId) {
+        const { error } = await client.from('fcm_tokens').delete().eq('user_id', userId);
+        if (error && this.isMissingSchemaError(error)) this.hasFcmTokensTable = false;
+      }
+      if (fcmToken) {
+        const { error } = await client.from('fcm_tokens').delete().eq('fcm_token', fcmToken);
+        if (error && this.isMissingSchemaError(error)) this.hasFcmTokensTable = false;
+      }
+    } catch {}
+  }
+
+  public async persistRefreshToken(token: string, userId: string, expiresAt: Date): Promise<void> {
+    if (!this.supabase?.isConnected || !this.hasRefreshTokensTable) return;
+    const client = this.supabase.getClient();
+    if (!client) return;
+    try {
+      const { error } = await client.from('refresh_tokens').upsert(
+        {
+          token,
+          user_id: userId,
+          expires_at: expiresAt.toISOString(),
+          created_at: new Date().toISOString(),
+        },
+        { onConflict: 'token' },
+      );
+      if (error && this.isMissingSchemaError(error)) this.hasRefreshTokensTable = false;
+    } catch {}
+  }
+
+  public async deleteRefreshToken(token: string): Promise<void> {
+    if (!this.supabase?.isConnected || !this.hasRefreshTokensTable) return;
+    const client = this.supabase.getClient();
+    if (!client) return;
+    try {
+      const { error } = await client.from('refresh_tokens').delete().eq('token', token);
+      if (error && this.isMissingSchemaError(error)) this.hasRefreshTokensTable = false;
+    } catch {}
+  }
+
+  public async deleteUserRefreshTokens(userId: string): Promise<void> {
+    if (!this.supabase?.isConnected || !this.hasRefreshTokensTable) return;
+    const client = this.supabase.getClient();
+    if (!client) return;
+    try {
+      const { error } = await client.from('refresh_tokens').delete().eq('user_id', userId);
+      if (error && this.isMissingSchemaError(error)) this.hasRefreshTokensTable = false;
+    } catch {}
+  }
+
+  public async syncUserLoggedOutState(userId: string, loggedOut: boolean): Promise<void> {
+    if (!this.supabase?.isConnected || !this.hasUsersLoggedOutCol) return;
+    const client = this.supabase.getClient();
+    if (!client) return;
+    try {
+      const { error } = await client.from('users').update({ logged_out: loggedOut }).eq('id', userId);
+      if (error && this.isMissingSchemaError(error)) this.hasUsersLoggedOutCol = false;
+    } catch {}
+  }
+
+  public async persistNotification(notif: Notification): Promise<void> {
+    if (!this.supabase?.isConnected || !this.hasNotificationsTable) return;
+    const client = this.supabase.getClient();
+    if (!client) return;
+    try {
+      const { error } = await client.from('notifications').upsert(
+        {
+          id: notif.id,
+          user_id: notif.user_id,
+          type: notif.type || 'GENERAL',
+          title: notif.title,
+          body: notif.body,
+          data_json: notif.data_json || {},
+          read_at: notif.read_at || null,
+          created_at: notif.created_at || new Date().toISOString(),
+        },
+        { onConflict: 'id' },
+      );
+      if (error && this.isMissingSchemaError(error)) this.hasNotificationsTable = false;
+    } catch {}
+  }
+
+  public async markNotificationReadInSupabase(userId: string, readAt: string, notifId?: string): Promise<void> {
+    if (!this.supabase?.isConnected || !this.hasNotificationsTable) return;
+    const client = this.supabase.getClient();
+    if (!client) return;
+    try {
+      let query = client.from('notifications').update({ read_at: readAt }).eq('user_id', userId);
+      if (notifId && notifId !== 'all') {
+        query = query.eq('id', notifId);
+      } else {
+        query = query.is('read_at', null);
+      }
+      const { error } = await query;
+      if (error && this.isMissingSchemaError(error)) this.hasNotificationsTable = false;
+    } catch {}
   }
 }

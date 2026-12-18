@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Post, Body, Head, Res, HttpStatus, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Post, Body, Head, Res, HttpStatus, UseGuards, Optional, OnModuleInit } from '@nestjs/common';
 import { Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -6,6 +6,7 @@ import { SupabaseService } from './database/supabase.service';
 import { JwtAuthGuard } from './modules/auth/jwt-auth.guard';
 import { RolesGuard } from './common/roles.guard';
 import { Roles } from './common/roles.decorator';
+import { NotificationsService } from './modules/notifications/notifications.module';
 
 export interface AppVersionData {
   appName: string;
@@ -25,12 +26,12 @@ export interface AppVersionData {
 const defaultAppVersion: AppVersionData = {
   appName: 'AHTRI FFA',
   packageName: 'com.ahtri.ffa',
-  latestVersion: process.env.LATEST_APP_VERSION || '1.0.65',
-  latestVersionCode: parseInt(process.env.LATEST_VERSION_CODE || '66', 10),
+  latestVersion: process.env.LATEST_APP_VERSION || '1.0.66',
+  latestVersionCode: parseInt(process.env.LATEST_VERSION_CODE || '67', 10),
   minimumVersion: process.env.MIN_APP_VERSION || '1.0.0',
   downloadUrl:
     process.env.APP_APK_URL ||
-    'https://github.com/shivanshlpu/project1/releases/download/v1.0.65/ahtri-ffa-mobile.apk',
+    'https://github.com/shivanshlpu/project1/releases/download/v1.0.66/ahtri-ffa-mobile.apk',
   forceUpdate: false,
   isActive: true,
   releaseDate: new Date().toISOString().split('T')[0],
@@ -96,8 +97,25 @@ function isTrustedApkDownloadUrl(rawUrl: string): boolean {
 }
 
 @Controller()
-export class AppController {
-  constructor(private readonly supabase: SupabaseService) {}
+export class AppController implements OnModuleInit {
+  private updateStartupTimer: NodeJS.Timeout | null = null;
+
+  constructor(
+    private readonly supabase: SupabaseService,
+    @Optional() private readonly notificationsService?: NotificationsService,
+  ) {}
+
+  onModuleInit() {
+    if (process.env.NODE_ENV === 'test' || !this.notificationsService) return;
+    this.updateStartupTimer = setTimeout(() => {
+      if (currentAppVersion.isActive && currentAppVersion.latestVersion) {
+        this.notificationsService
+          ?.broadcastAppUpdate(currentAppVersion.latestVersion, currentAppVersion.downloadUrl)
+          .catch(() => {});
+      }
+    }, 20000);
+    if (typeof this.updateStartupTimer.unref === 'function') this.updateStartupTimer.unref();
+  }
 
   @Get()
   @Head()
@@ -168,6 +186,11 @@ export class AppController {
 
     
     savePersistedVersion(currentAppVersion);
+    if (currentAppVersion.isActive && currentAppVersion.latestVersion) {
+      this.notificationsService
+        ?.broadcastAppUpdate(currentAppVersion.latestVersion, currentAppVersion.downloadUrl)
+        .catch(() => {});
+    }
 
     return {
       success: true,

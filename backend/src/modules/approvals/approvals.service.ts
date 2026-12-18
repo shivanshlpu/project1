@@ -2,15 +2,38 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../../database/database.service';
 import { DecideApprovalDto, CreateLeaveDto } from './dto/approvals.dto';
 import { Approval, LeaveRequest, Notification } from '../../database/database.types';
+import { NotificationsService } from '../notifications/notifications.module';
 
 @Injectable()
 export class ApprovalsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly notificationsService?: NotificationsService,
+  ) {}
+
+  private dispatchNotification(userId: string, title: string, body: string, data: Record<string, any> = {}) {
+    if (this.notificationsService) {
+      this.notificationsService.sendPushNotification(userId, title, body, data).catch(() => {});
+      return null;
+    }
+    const notif: Notification = {
+      id: `notif-${uuidv4().substring(0, 8)}`,
+      user_id: userId,
+      type: (data?.type as any) || 'GENERAL',
+      title,
+      body,
+      data_json: data,
+      created_at: new Date().toISOString(),
+    };
+    this.db.notifications.push(notif);
+    return notif;
+  }
 
   
   async registerApproval(
@@ -96,6 +119,12 @@ export class ApprovalsService {
           }
         }
         this.db.persistToDisk();
+        this.dispatchNotification(
+          leave.mr_id,
+          `Leave ${dto.status}`,
+          `Your leave request (${leave.start_date} to ${leave.end_date}) was ${dto.status.toLowerCase()} by ${approverUser?.name || 'Admin'}.${dto.comment ? ' Note: ' + dto.comment : ''}`,
+          { type: 'LEAVE_DECISION', channelId: 'ahtri_approvals', leaveId: leave.id, status: dto.status },
+        );
         return {
           message: `Leave decided: ${dto.status}`,
           leave,
@@ -165,21 +194,22 @@ export class ApprovalsService {
 
     this.db.persistToDisk();
 
-    // Auto-dispatch in-app notification to requester
-    const notification: Notification = {
-      id: `notif-${uuidv4().substring(0, 8)}`,
-      user_id: approval.requested_by,
-      type: 'APPROVAL_DECISION',
-      title: `${approval.entity_type} ${dto.status}`,
-      body: `Your ${approval.entity_type.toLowerCase()} request was ${dto.status.toLowerCase()} by ${approverUser.name}.${dto.comment ? ' Note: ' + dto.comment : ''}`,
-      created_at: new Date().toISOString(),
-    };
-    this.db.notifications.push(notification);
+    // Auto-dispatch Firebase FCM + in-app notification to requester
+    const notifType = approval.entity_type === 'LEAVE' ? 'LEAVE_DECISION' : 'APPROVAL_DECISION';
+    const notifTitle = `${approval.entity_type} ${dto.status}`;
+    const notifBody = `Your ${approval.entity_type.toLowerCase()} request was ${dto.status.toLowerCase()} by ${approverUser.name}.${dto.comment ? ' Note: ' + dto.comment : ''}`;
+    const sentNotif = this.dispatchNotification(approval.requested_by, notifTitle, notifBody, {
+      type: notifType,
+      channelId: 'ahtri_approvals',
+      approvalId: approval.id,
+      entityId: approval.entity_id,
+      status: dto.status,
+    });
 
     return {
       message: `Approval decided: ${dto.status}`,
       approval,
-      notification,
+      notification: sentNotif || { user_id: approval.requested_by, type: notifType, title: notifTitle, body: notifBody },
     };
   }
 
@@ -219,6 +249,19 @@ export class ApprovalsService {
     this.db.leaveRequests.push(leave);
     if (!autoApprove) {
       await this.registerApproval('LEAVE', leave.id, mrId);
+      const mrUser = this.db.users.find((u) => u.id === mrId);
+      const approvers = this.db.users.filter(
+        (u) => ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(u.role) && u.status === 'ACTIVE' && !u.deleted_at,
+      );
+      const targets = approvers.length > 0 ? approvers : [{ id: 'usr-admin-01' }];
+      for (const approver of targets) {
+        this.dispatchNotification(
+          approver.id,
+          '🗓️ New Leave Request',
+          `${mrUser?.name || 'MR'} requested ${category} leave (${leave.start_date} to ${leave.end_date}).`,
+          { type: 'LEAVE_REQUEST', channelId: 'ahtri_approvals', leaveId: leave.id, mrId },
+        );
+      }
     }
     this.db.persistToDisk();
 
@@ -399,15 +442,12 @@ export class ApprovalsService {
     }
 
     try {
-      const notif: Notification = {
-        id: `notif-${uuidv4().substring(0, 8)}`,
-        user_id: mrId,
-        type: 'LEAVE_QUOTA_UPDATE',
-        title: 'Leave Allowance Updated',
-        body: `Your leave allowances have been updated: CL: ${quota.casual_total}, SL: ${quota.sick_total}, EL: ${quota.earned_total}`,
-        created_at: new Date().toISOString(),
-      };
-      this.db.notifications.push(notif);
+      this.dispatchNotification(
+        mrId,
+        'Leave Allowance Updated',
+        `Your leave allowances have been updated: CL: ${quota.casual_total}, SL: ${quota.sick_total}, EL: ${quota.earned_total}`,
+        { type: 'LEAVE_QUOTA_UPDATE', channelId: 'ahtri_approvals' },
+      );
     } catch {}
 
     return this.getLeaveQuota(mrId);
