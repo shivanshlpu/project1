@@ -13,6 +13,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LocationService } from '../services/locationService';
 import { CameraService, PhotoResult } from '../services/cameraService';
+import { InAppCameraModal, CapturedGeoPhoto } from '../components/InAppCameraModal';
 import { ApiConfig } from '../services/apiConfig';
 import { formatDateDDMMYYYY } from '../utils/dateFormatter';
 import { LeaveScreen } from './LeaveScreen';
@@ -37,6 +38,8 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   const [checkedOut, setCheckedOut] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [showPolicyModal, setShowPolicyModal] = useState<boolean>(false);
+  const [showCameraModal, setShowCameraModal] = useState<boolean>(false);
+  const [capturedLocationLabel, setCapturedLocationLabel] = useState<string>('');
 
   const [checkInTime, setCheckInTime] = useState<string | null>(null);
   const [checkInGps, setCheckInGps] = useState<string | null>(null);
@@ -266,6 +269,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
     setLateEntryNotice(null);
     setEarlyExitNotice(null);
     setSelfiePhoto(null);
+    setCapturedLocationLabel('');
     setAttendanceHistory([]);
     setSyncError(null);
 
@@ -319,25 +323,12 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
 
   
   const handleTakeSelfie = async () => {
-    Alert.alert(
-      'Work Attire & ID Card Verification',
-      'Please ensure you are in full dress / formal company uniform with your official ID card clearly visible on your chest. Stand in a well-lit area.',
-      [
-        {
-          text: 'Open Camera',
-          onPress: async () => {
-            const photo = await CameraService.captureLivePhoto({
-              aspect: [4, 4],
-              quality: 0.5, // Compressed for fast upload and storage efficiency
-              allowsEditing: false,
-            });
-            if (photo) {
-              setSelfiePhoto(photo);
-            }
-          },
-        },
-      ]
-    );
+    setShowCameraModal(true);
+  };
+
+  const handleInAppPhotoCaptured = (photo: CapturedGeoPhoto) => {
+    setSelfiePhoto(photo);
+    setCapturedLocationLabel(photo.location_label || '');
   };
 
   
@@ -411,6 +402,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
       const checkInAtIso = new Date().toISOString();
       let lateMsg = '';
       let isSyncedWithServer = false;
+      const resolvedLocationName = (capturedLocationLabel || `GPS: ${lat.toFixed(4)}, ${lon.toFixed(4)}`).slice(0, 255);
       try {
         const res = await ApiConfig.authorizedFetch(
           '/attendance/check-in',
@@ -423,8 +415,9 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
               longitude: lon,
               gps_accuracy_m: accuracy,
               is_mocked: isMocked,
+              photo_source: 'CAMERA',
               check_in_photo: photoPayload,
-              location_name: `GPS: ${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+              location_name: resolvedLocationName,
               photo_key: photoKey,
               check_in_at: checkInAtIso,
             }),
@@ -458,6 +451,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
       setCheckedIn(true);
       setCheckInTime(nowStr);
       setCheckInGps(gpsFormatted);
+      setCapturedLocationLabel('');
 
       
       await AsyncStorage.setItem(
@@ -467,6 +461,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
           checkInTime: nowStr,
           checkInAtIso,
           checkInGps: gpsFormatted,
+          locationName: resolvedLocationName,
           checkInPhoto: photoPayload,
           checkedOut: false,
           checkOutTime: null,
@@ -1114,6 +1109,18 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
           </View>
         </View>
       </Modal>
+
+      <InAppCameraModal
+        visible={showCameraModal}
+        onClose={() => setShowCameraModal(false)}
+        onCapture={handleInAppPhotoCaptured}
+        initialFacing="front"
+        title="Attendance Live Selfie"
+        subtitle="Wear formal attire with ID card visible on chest"
+        userName={currentUser?.name}
+        targetWidth={480}
+        requireGps={true}
+      />
     </ScrollView>
   );
 };

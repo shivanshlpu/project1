@@ -16,7 +16,8 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DistanceIndicator } from '../components/DistanceIndicator';
 import { LocationService } from '../services/locationService';
-import { CameraService, PhotoResult } from '../services/cameraService';
+import type { PhotoResult } from '../services/cameraService';
+import { InAppCameraModal, CapturedGeoPhoto } from '../components/InAppCameraModal';
 import { ApiConfig } from '../services/apiConfig';
 import { formatDateDDMMYYYY } from '../utils/dateFormatter';
 import { NotificationService } from '../services/notificationService';
@@ -103,6 +104,16 @@ interface TodayTasksScreenProps {
   currentUserHqName?: string;
 }
 
+function stripInlinePhotoForBulkCache(tasks: MobileTaskItem[]): MobileTaskItem[] {
+  return tasks.map((t) => {
+    if (typeof t.visit_photo === 'string' && t.visit_photo.startsWith('data:')) {
+      const { visit_photo, ...rest } = t;
+      return rest;
+    }
+    return t;
+  });
+}
+
 export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
   currentUserId = 'usr-mr-02',
   currentUserName = 'Aman Rathore',
@@ -135,6 +146,7 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
   
   const [completingTask, setCompletingTask] = useState<MobileTaskItem | null>(null);
   const [visitPhoto, setVisitPhoto] = useState<PhotoResult | null>(null);
+  const [showVisitCameraModal, setShowVisitCameraModal] = useState<boolean>(false);
   const [visitOutcome, setVisitOutcome] = useState('');
   const [medPickerVisible, setMedPickerVisible] = useState<boolean>(false);
   const [medPickerOrderId, setMedPickerOrderId] = useState<string | null>(null);
@@ -488,11 +500,11 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
           const finalCompleted = finalTasks.filter((t) => t.status === 'COMPLETED');
           await AsyncStorage.setItem(
             `@ahtri_completed_tasks_${currentUserId}`,
-            JSON.stringify(finalCompleted)
+            JSON.stringify(stripInlinePhotoForBulkCache(finalCompleted))
           ).catch(() => {});
           await AsyncStorage.setItem(
             `@ahtri_all_tasks_cache_${currentUserId}`,
-            JSON.stringify(finalTasks)
+            JSON.stringify(stripInlinePhotoForBulkCache(finalTasks))
           ).catch(() => {});
 
           if (finalTasks.length === 0) {
@@ -730,21 +742,27 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
 
   
   const handleCaptureVisitPhoto = async () => {
-    const photo = await CameraService.captureLivePhoto({
-      aspect: [4, 3],
-      quality: 0.35, // Enterprise compressed ~20KB-30KB
-    });
-    if (photo) {
-      setVisitPhoto(photo);
-      const photoStr = (photo.base64 && photo.base64.startsWith('data:')) ? photo.base64 : photo.uri;
-      if (completingTask) {
-        if (photoStr) {
-          AsyncStorage.setItem(`@ahtri_task_photo_${completingTask.id}`, photoStr).catch(() => {});
-        }
-        setCompletingTask((prev) => (prev ? { ...prev, visit_photo: photoStr } : prev));
+    setShowVisitCameraModal(true);
+  };
+
+  const handleVisitPhotoCaptured = (photo: CapturedGeoPhoto) => {
+    setVisitPhoto(photo);
+    const photoStr = (photo.base64 && photo.base64.startsWith('data:')) ? photo.base64 : photo.uri;
+    if (completingTask) {
+      if (photoStr) {
+        AsyncStorage.setItem(`@ahtri_task_photo_${completingTask.id}`, photoStr).catch(() => {});
       }
-      Alert.alert('Photo Attached ✓', 'On-site clinic detailing photo captured and compressed.');
+      setCompletingTask((prev) => (prev ? { ...prev, visit_photo: photoStr } : prev));
     }
+    const isStamped = photo.stamped !== false;
+    setTimeout(() => {
+      Alert.alert(
+        isStamped ? 'Geotagged Photo Attached ✓' : 'Photo Attached (Unstamped)',
+        isStamped
+          ? 'On-site clinic photo captured with live GPS and timestamp.'
+          : 'Photo captured and saved with GPS coordinates, though the visual overlay stamp could not be rendered on this device.',
+      );
+    }, 250);
   };
 
   
@@ -970,7 +988,7 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
       try {
         AsyncStorage.setItem(
           `@ahtri_all_tasks_cache_${currentUserId}`,
-          JSON.stringify(updated),
+          JSON.stringify(stripInlinePhotoForBulkCache(updated)),
         ).catch(() => {});
       } catch {}
       return updated;
@@ -1061,6 +1079,12 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
       photoPayload = (completingTask as any).photo_url;
     }
 
+    if (photoPayload && completingTask.id) {
+      try {
+        await AsyncStorage.setItem(`@ahtri_task_photo_${completingTask.id}`, photoPayload);
+      } catch {}
+    }
+
     const completedTask: MobileTaskItem = {
       ...completingTask,
       status: 'COMPLETED',
@@ -1077,11 +1101,11 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
         const completedList = updated.filter((t) => t.status === 'COMPLETED');
         AsyncStorage.setItem(
           `@ahtri_completed_tasks_${currentUserId}`,
-          JSON.stringify(completedList),
+          JSON.stringify(stripInlinePhotoForBulkCache(completedList)),
         ).catch(() => {});
         AsyncStorage.setItem(
           `@ahtri_all_tasks_cache_${currentUserId}`,
-          JSON.stringify(updated),
+          JSON.stringify(stripInlinePhotoForBulkCache(updated)),
         ).catch(() => {});
       } catch {}
       return updated;
@@ -1648,7 +1672,7 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
 
       {/* Active Visit Detailing & Order Finalization Modal */}
       {completingTask && (
-        <Modal visible={true} transparent={true} animationType="slide">
+        <Modal visible={!showVisitCameraModal} transparent={true} animationType="slide">
           <View style={styles.modalOverlay}>
             <View style={styles.modalContent}>
               <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
@@ -2395,6 +2419,19 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
           </View>
         </View>
       </Modal>
+
+      <InAppCameraModal
+        visible={showVisitCameraModal}
+        onClose={() => setShowVisitCameraModal(false)}
+        onCapture={handleVisitPhotoCaptured}
+        initialFacing="back"
+        title="Clinic Visit Photo Proof"
+        subtitle={completingTask?.location_name || 'Live geotagged visit verification'}
+        userName={currentUserName}
+        locationHint={completingTask?.location_name}
+        targetWidth={540}
+        requireGps={true}
+      />
     </ScrollView>
   );
 };

@@ -84,6 +84,7 @@ export const CameraService = {
     allowsEditing?: boolean;
     aspect?: [number, number];
     quality?: number;
+    facingMode?: 'user' | 'environment';
   }): Promise<PhotoResult | null> {
     
     if (Platform.OS === 'web' && typeof document !== 'undefined' && typeof window !== 'undefined') {
@@ -91,19 +92,46 @@ export const CameraService = {
         const input = document.createElement('input');
         input.type = 'file';
         input.accept = 'image/*';
-        input.capture = 'user'; 
+        input.capture = options?.facingMode === 'environment' ? 'environment' : 'user';
         input.style.display = 'none';
         document.body.appendChild(input);
 
+        let settled = false;
+        let focusTimer: ReturnType<typeof setTimeout> | null = null;
+        const cleanup = () => {
+          if (focusTimer) {
+            clearTimeout(focusTimer);
+            focusTimer = null;
+          }
+          window.removeEventListener('focus', onWindowFocus);
+          input.removeEventListener('cancel', onCancel);
+          if (input.parentNode) {
+            try {
+              input.parentNode.removeChild(input);
+            } catch {
+              // Ignored
+            }
+          }
+        };
+        const settle = (value: PhotoResult | null) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(value);
+        };
+        const onCancel = () => settle(null);
+        const onWindowFocus = () => {
+          focusTimer = setTimeout(() => {
+            if (!input.files || input.files.length === 0) {
+              settle(null);
+            }
+          }, 1200);
+        };
+
         input.onchange = (e: any) => {
           const file = e.target.files?.[0];
-          try {
-            document.body.removeChild(input);
-          } catch {
-            // Ignored
-          }
           if (!file) {
-            resolve(null);
+            settle(null);
             return;
           }
           const reader = new FileReader();
@@ -134,7 +162,7 @@ export const CameraService = {
                 if (ctx) {
                   ctx.drawImage(img, 0, 0, width, height);
                   const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.5);
-                  resolve({
+                  settle({
                     uri: compressedDataUrl,
                     width,
                     height,
@@ -142,7 +170,7 @@ export const CameraService = {
                   });
                   return;
                 }
-                resolve({
+                settle({
                   uri: dataUrl,
                   width: 360,
                   height: 360,
@@ -150,7 +178,7 @@ export const CameraService = {
                 });
               };
               img.onerror = () => {
-                resolve({
+                settle({
                   uri: dataUrl,
                   width: 360,
                   height: 360,
@@ -159,7 +187,7 @@ export const CameraService = {
               };
               img.src = dataUrl;
             } catch {
-              resolve({
+              settle({
                 uri: dataUrl,
                 width: 360,
                 height: 360,
@@ -167,31 +195,18 @@ export const CameraService = {
               });
             }
           };
-          reader.onerror = () => resolve(null);
+          reader.onerror = () => settle(null);
           reader.readAsDataURL(file);
         };
 
-        
-        window.addEventListener(
-          'focus',
-          () => {
-            setTimeout(() => {
-              if (input.parentNode) {
-                try {
-                  document.body.removeChild(input);
-                } catch {
-                  // Ignored
-                }
-                if (!input.files || input.files.length === 0) {
-                  resolve(null);
-                }
-              }
-            }, 500);
-          },
-          { once: true }
-        );
+        input.addEventListener('cancel', onCancel, { once: true });
+        window.addEventListener('focus', onWindowFocus, { once: true });
 
-        input.click();
+        try {
+          input.click();
+        } catch {
+          settle(null);
+        }
       });
     }
 

@@ -84,8 +84,12 @@ export const LocationService = {
                 _latestCoords = coords;
 
                 
+                const prevBestAgeMs =
+                  _bestRecentCoords?.timestamp ? Date.now() - _bestRecentCoords.timestamp : Number.POSITIVE_INFINITY;
+                const prevBestStale = prevBestAgeMs > 60000;
                 if (
                   !_bestRecentCoords ||
+                  prevBestStale ||
                   (coords.accuracy !== null &&
                     coords.accuracy !== undefined &&
                     (_bestRecentCoords.accuracy === null ||
@@ -171,7 +175,11 @@ export const LocationService = {
 
       
       
-      let bestFix: LocationCoords | null = _latestCoords || _bestRecentCoords || null;
+      const nowCheck = Date.now();
+      const isFresh = (c: LocationCoords | null | undefined): c is LocationCoords =>
+        Boolean(c && c.timestamp && nowCheck - c.timestamp < maxAgeMs);
+      let bestFix: LocationCoords | null =
+        isFresh(_latestCoords) ? _latestCoords : isFresh(_bestRecentCoords) ? _bestRecentCoords : null;
 
       const convergencePromise = new Promise<LocationCoords | null>(async (resolve) => {
         let isResolved = false;
@@ -292,7 +300,8 @@ export const LocationService = {
     try {
       const lastKnown = await Location.getLastKnownPositionAsync();
       if (lastKnown && lastKnown.coords) {
-        const isRecent = Date.now() - (lastKnown.timestamp || 0) < 5 * 60 * 1000;
+        const lastKnownMaxAge = Math.min(maxAgeMs, 2 * 60 * 1000);
+        const isRecent = lastKnown.timestamp ? Date.now() - lastKnown.timestamp < lastKnownMaxAge : false;
         if (isRecent) {
           return {
             latitude: lastKnown.coords.latitude,
@@ -305,7 +314,14 @@ export const LocationService = {
       }
     } catch {}
 
-    return _bestRecentCoords || _latestCoords || null;
+    const fallbackNow = Date.now();
+    if (_bestRecentCoords?.timestamp && fallbackNow - _bestRecentCoords.timestamp < maxAgeMs) {
+      return _bestRecentCoords;
+    }
+    if (_latestCoords?.timestamp && fallbackNow - _latestCoords.timestamp < maxAgeMs) {
+      return _latestCoords;
+    }
+    return null;
   },
 
   

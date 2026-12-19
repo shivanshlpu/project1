@@ -21,6 +21,7 @@ import {
   Info,
   HardDrive,
   Printer,
+  ExternalLink,
 } from 'lucide-react';
 import { formatDateDDMMYYYY } from '../utils/dateFormatter';
 import { resilientFetch, getAuthHeaders, RENDER_BACKEND_URL } from '../utils/apiHelper';
@@ -198,6 +199,19 @@ export const AdminAttendanceView: React.FC = () => {
   const [isSavingSettings, setIsSavingSettings] = useState<boolean>(false);
 
   
+  const buildGoogleMapsUrl = (lat?: number | null, lng?: number | null): string | null => {
+    if (
+      typeof lat === 'number' &&
+      typeof lng === 'number' &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      !(lat === 0 && lng === 0)
+    ) {
+      return `https://www.google.com/maps?q=${encodeURIComponent(`${lat},${lng}`)}`;
+    }
+    return null;
+  };
+
   const [previewPhoto, setPreviewPhoto] = useState<{
     url: string;
     userName: string;
@@ -205,6 +219,8 @@ export const AdminAttendanceView: React.FC = () => {
     time: string;
     locationName?: string;
     gpsCoords?: string;
+    lat?: number | null;
+    lng?: number | null;
     photoPurged?: boolean;
   } | null>(null);
 
@@ -830,35 +846,107 @@ export const AdminAttendanceView: React.FC = () => {
                       </td>
 
                       {/* GPS & Geo-Location (§4) */}
-                      <td style={{ padding: '11px 14px', minWidth: 170 }}>
-                        {rec.check_in_lat ? (
-                          <div>
-                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 4 }}>
-                              <MapPin size={13} color="#059669" style={{ flexShrink: 0, marginTop: 2 }} />
-                              <div>
-                                <span style={{ fontSize: 11.5, fontWeight: 700, color: '#0F172A', display: 'block', lineHeight: 1.3 }}>
-                                  {rec.check_in_location_name || `${rec.check_in_lat.toFixed(4)}°, ${rec.check_in_lng?.toFixed(4)}°`}
-                                </span>
-                                <span style={{ fontSize: 10, color: '#64748B' }}>
-                                  Lat: {rec.check_in_lat.toFixed(4)}, Lng: {rec.check_in_lng?.toFixed(4)}
-                                </span>
-                              </div>
+                      <td style={{ padding: '11px 14px', minWidth: 185 }}>
+                        {(() => {
+                          const hasCheckInLat =
+                            rec.check_in_lat !== null && rec.check_in_lat !== undefined;
+                          const hasCheckInLng =
+                            rec.check_in_lng !== null && rec.check_in_lng !== undefined;
+                          const inMapUrl = buildGoogleMapsUrl(rec.check_in_lat, rec.check_in_lng);
+                          const outMapUrl = buildGoogleMapsUrl(rec.check_out_lat, rec.check_out_lng);
+                          if (!hasCheckInLat && !outMapUrl) {
+                            return <span style={{ fontSize: 11, color: '#94A3B8' }}>No GPS Logged</span>;
+                          }
+                          const fallbackCoordLabel = hasCheckInLat
+                            ? hasCheckInLng
+                              ? `${rec.check_in_lat!.toFixed(4)}°, ${rec.check_in_lng!.toFixed(4)}°`
+                              : `${rec.check_in_lat!.toFixed(4)}° (Lng unavailable)`
+                            : '';
+                          return (
+                            <div>
+                              {hasCheckInLat && (
+                                inMapUrl ? (
+                                  <a
+                                    href={inMapUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title="Open Punch-In location in Google Maps"
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'flex-start',
+                                      gap: 4,
+                                      textDecoration: 'none',
+                                      color: 'inherit',
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    <MapPin size={13} color="#059669" style={{ flexShrink: 0, marginTop: 2 }} />
+                                    <div>
+                                      <span
+                                        style={{
+                                          fontSize: 11.5,
+                                          fontWeight: 700,
+                                          color: '#1D4ED8',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 3,
+                                          lineHeight: 1.3,
+                                          textDecoration: 'underline',
+                                        }}
+                                      >
+                                        {rec.check_in_location_name || fallbackCoordLabel}
+                                        <ExternalLink size={11} style={{ flexShrink: 0 }} />
+                                      </span>
+                                      <span style={{ fontSize: 10, color: '#475569', display: 'block' }}>
+                                        In: {rec.check_in_lat!.toFixed(5)}, {hasCheckInLng ? rec.check_in_lng!.toFixed(5) : 'N/A'}
+                                      </span>
+                                    </div>
+                                  </a>
+                                ) : (
+                                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 4 }}>
+                                    <MapPin size={13} color="#059669" style={{ flexShrink: 0, marginTop: 2 }} />
+                                    <span style={{ fontSize: 11.5, fontWeight: 700, color: '#0F172A' }}>
+                                      {rec.check_in_location_name || fallbackCoordLabel}
+                                    </span>
+                                  </div>
+                                )
+                              )}
+                              {outMapUrl && (
+                                <a
+                                  href={outMapUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Open Punch-Out location in Google Maps"
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 3,
+                                    marginTop: hasCheckInLat ? 4 : 0,
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    color: '#0369A1',
+                                    textDecoration: 'underline',
+                                  }}
+                                >
+                                  <MapPin size={11} />
+                                  Punch-Out Map
+                                  <ExternalLink size={10} />
+                                </a>
+                              )}
+                              <span
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                  color: rec.is_mocked ? '#DC2626' : '#059669',
+                                  display: 'block',
+                                  marginTop: 3,
+                                }}
+                              >
+                                {rec.is_mocked ? '⚠️ Suspicious Mock GPS' : '✓ Verified Live Phone GPS'}
+                              </span>
                             </div>
-                            <span
-                              style={{
-                                fontSize: 10,
-                                fontWeight: 700,
-                                color: rec.is_mocked ? '#DC2626' : '#059669',
-                                display: 'block',
-                                marginTop: 2,
-                              }}
-                            >
-                              {rec.is_mocked ? '⚠️ Suspicious Mock GPS' : '✓ Verified Live Phone GPS'}
-                            </span>
-                          </div>
-                        ) : (
-                          <span style={{ fontSize: 11, color: '#94A3B8' }}>No GPS Logged</span>
-                        )}
+                          );
+                        })()}
                       </td>
 
                       {/* Live Work-Attire Photo Proof */}
@@ -878,9 +966,14 @@ export const AdminAttendanceView: React.FC = () => {
                                   date: rec.date,
                                   time: inTimeStr,
                                   locationName: rec.check_in_location_name,
-                                  gpsCoords: rec.check_in_lat
-                                    ? `${rec.check_in_lat.toFixed(4)}° N, ${rec.check_in_lng?.toFixed(4)}° E`
-                                    : undefined,
+                                  gpsCoords:
+                                    typeof rec.check_in_lat === 'number' && Number.isFinite(rec.check_in_lat)
+                                      ? typeof rec.check_in_lng === 'number' && Number.isFinite(rec.check_in_lng)
+                                        ? `${rec.check_in_lat.toFixed(4)}°, ${rec.check_in_lng.toFixed(4)}°`
+                                        : `${rec.check_in_lat.toFixed(4)}° (Lng unavailable)`
+                                      : undefined,
+                                  lat: rec.check_in_lat,
+                                  lng: rec.check_in_lng,
                                   photoPurged: false,
                                 });
                               }}
@@ -1037,29 +1130,65 @@ export const AdminAttendanceView: React.FC = () => {
                       <div><strong>Deviation:</strong> {rec.late_minutes && rec.late_minutes > 0 ? `Late ${rec.late_minutes}m` : 'On Time'}</div>
                       <div><strong>GPS:</strong> {rec.is_mocked ? 'Flagged Mock GPS' : 'Verified'}</div>
                     </div>
-                    {rec.check_in_photo && (
-                      <div className="mobile-record-actions">
-                        <button
-                          type="button"
-                          className="btn-enterprise secondary sm"
-                          onClick={() =>
-                            setPreviewPhoto({
-                              url: rec.check_in_photo!,
-                              userName: repName,
-                              date: rec.date,
-                              time: inTimeStr,
-                              locationName: rec.check_in_location_name,
-                              gpsCoords: rec.check_in_lat
-                                ? `${rec.check_in_lat.toFixed(4)}° N, ${rec.check_in_lng?.toFixed(4)}° E`
-                                : undefined,
-                              photoPurged: false,
-                            })
-                          }
-                        >
-                          <Camera size={13} /> View Selfie Photo
-                        </button>
-                      </div>
-                    )}
+                    {(() => {
+                      const inMapUrl = buildGoogleMapsUrl(rec.check_in_lat, rec.check_in_lng);
+                      const outMapUrl = buildGoogleMapsUrl(rec.check_out_lat, rec.check_out_lng);
+                      if (!inMapUrl && !outMapUrl && !rec.check_in_photo) {
+                        return null;
+                      }
+                      return (
+                        <div className="mobile-record-actions" style={{ flexWrap: 'wrap', gap: 6 }}>
+                          {inMapUrl && (
+                            <a
+                              href={inMapUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-enterprise secondary sm"
+                              style={{ textDecoration: 'none', color: '#1D4ED8' }}
+                            >
+                              <MapPin size={13} /> Punch-In Map <ExternalLink size={11} />
+                            </a>
+                          )}
+                          {outMapUrl && (
+                            <a
+                              href={outMapUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-enterprise secondary sm"
+                              style={{ textDecoration: 'none', color: '#0369A1' }}
+                            >
+                              <MapPin size={13} /> Punch-Out Map <ExternalLink size={11} />
+                            </a>
+                          )}
+                          {rec.check_in_photo && (
+                            <button
+                              type="button"
+                              className="btn-enterprise secondary sm"
+                              onClick={() =>
+                                setPreviewPhoto({
+                                  url: rec.check_in_photo!,
+                                  userName: repName,
+                                  date: rec.date,
+                                  time: inTimeStr,
+                                  locationName: rec.check_in_location_name,
+                                  gpsCoords:
+                                    typeof rec.check_in_lat === 'number' && Number.isFinite(rec.check_in_lat)
+                                      ? typeof rec.check_in_lng === 'number' && Number.isFinite(rec.check_in_lng)
+                                        ? `${rec.check_in_lat.toFixed(4)}°, ${rec.check_in_lng.toFixed(4)}°`
+                                        : `${rec.check_in_lat.toFixed(4)}° (Lng unavailable)`
+                                      : undefined,
+                                  lat: rec.check_in_lat,
+                                  lng: rec.check_in_lng,
+                                  photoPurged: false,
+                                })
+                              }
+                            >
+                              <Camera size={13} /> View Selfie Photo
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -1376,24 +1505,46 @@ export const AdminAttendanceView: React.FC = () => {
 
             {/* Geo-Location Card */}
             {(previewPhoto.locationName || previewPhoto.gpsCoords) && (
-              <div
-                style={{
-                  background: '#F8FAFC',
-                  border: '1px solid #E2E8F0',
-                  borderRadius: 6,
-                  padding: '8px 12px',
-                  marginBottom: 12,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                }}
-              >
-                <MapPin size={15} color="#059669" style={{ flexShrink: 0 }} />
-                <div style={{ fontSize: 11, color: '#334155' }}>
-                  <strong style={{ color: '#0F172A' }}>Punch-in Geo-Location:</strong>{' '}
-                  {previewPhoto.locationName || previewPhoto.gpsCoords}
-                </div>
-              </div>
+              (() => {
+                const modalMapUrl = buildGoogleMapsUrl(previewPhoto.lat, previewPhoto.lng);
+                const content = (
+                  <div
+                    style={{
+                      background: modalMapUrl ? '#EFF6FF' : '#F8FAFC',
+                      border: `1px solid ${modalMapUrl ? '#BFDBFE' : '#E2E8F0'}`,
+                      borderRadius: 6,
+                      padding: '8px 12px',
+                      marginBottom: 12,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      <MapPin size={15} color={modalMapUrl ? '#1D4ED8' : '#059669'} style={{ flexShrink: 0 }} />
+                      <div style={{ fontSize: 11, color: '#334155' }}>
+                        <strong style={{ color: '#0F172A' }}>Punch-in Geo-Location:</strong>{' '}
+                        <span style={modalMapUrl ? { color: '#1D4ED8', fontWeight: 700, textDecoration: 'underline' } : undefined}>
+                          {previewPhoto.locationName || previewPhoto.gpsCoords}
+                        </span>
+                      </div>
+                    </div>
+                    {modalMapUrl && (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 10.5, fontWeight: 700, color: '#1D4ED8', flexShrink: 0 }}>
+                        Open Map <ExternalLink size={11} />
+                      </span>
+                    )}
+                  </div>
+                );
+                return modalMapUrl ? (
+                  <a href={modalMapUrl} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+                    {content}
+                  </a>
+                ) : (
+                  content
+                );
+              })()
             )}
 
             {/* Verification image preview footer */}
