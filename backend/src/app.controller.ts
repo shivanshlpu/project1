@@ -26,21 +26,22 @@ export interface AppVersionData {
 const defaultAppVersion: AppVersionData = {
   appName: 'AHTRI FFA',
   packageName: 'com.ahtri.ffa',
-  latestVersion: process.env.LATEST_APP_VERSION || '1.0.66',
-  latestVersionCode: parseInt(process.env.LATEST_VERSION_CODE || '67', 10),
-  minimumVersion: process.env.MIN_APP_VERSION || '1.0.0',
+  latestVersion: process.env.LATEST_APP_VERSION || '1.0.68',
+  latestVersionCode: parseInt(process.env.LATEST_VERSION_CODE || '69', 10),
+  minimumVersion: process.env.MIN_APP_VERSION || '1.0.68',
   downloadUrl:
     process.env.APP_APK_URL ||
-    'https://github.com/shivanshlpu/project1/releases/download/v1.0.66/ahtri-ffa-mobile.apk',
-  forceUpdate: false,
+    'https://github.com/shivanshlpu/project1/releases/download/v1.0.68/ahtri-ffa-mobile.apk',
+  forceUpdate: process.env.FORCE_APP_UPDATE !== 'false',
   isActive: true,
-  releaseDate: new Date().toISOString().split('T')[0],
+  releaseDate: '2026-12-26',
   publishedAt: new Date().toISOString(),
   publishedBy: 'System Admin',
   releaseNotes: [
-    'Immediate Token Sync on Login & Boot: Eliminates auth header race condition so assigned tasks, completed visits, and attendance logs load reliably right away',
-    'Automatic 401 Refresh & Cold-Start Retry: Screens automatically refresh tokens and retry server wake-up requests, with clear Retry banners and clean session-expiry recovery',
-    'Backend Supabase Fallback Registration: Dynamically synced users are immediately registered for JWT validation',
+    'Mandatory Update: Please install v1.0.68 to continue using AHTRI FFA Mobile',
+    'In-App Geotagged Camera & Google Maps Links for Attendance & Clinic Visits',
+    'Task Agenda Filters (Assigned vs Suspended) & automatic hiding of >4-day suspended tasks from MR app',
+    'Duplicate Morning/Closing Reminder Fix: Each FCM reminder now arrives once without repeating on app open',
   ],
 };
 
