@@ -38,6 +38,8 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   private firebaseWarnedMissing = false;
   private reminderInterval: NodeJS.Timeout | null = null;
   private initialTimer: NodeJS.Timeout | null = null;
+  private isCheckingReminders = false;
+  private readonly dispatchedDedupeKeys = new Set<string>();
 
   constructor(private readonly db: DatabaseService) {}
 
@@ -94,34 +96,42 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   }
 
   public async checkScheduledStockReminders(now: Date = new Date()): Promise<number> {
-    const { dateStr, hour, minute } = this.getIstNowParts(now);
-    const totalMinutes = hour * 60 + minute;
-
-    let scheduleKey = '';
-    let title = '';
-    let body = '';
-
-    // Morning Field & Stock Reminder window: 10:00 AM - 10:30 AM IST
-    if (totalMinutes >= 10 * 60 && totalMinutes <= 10 * 60 + 30) {
-      scheduleKey = `STOCK_MORNING_${dateStr}`;
-      title = '📦 Daily Stock Check Reminder';
-      body = 'Good morning! Start your field duties and verify stock levels for your assigned headquarters.';
-    } else if (totalMinutes >= 17 * 60 + 30 && totalMinutes <= 18 * 60) {
-      // Evening Closing Stock Reminder window: 5:30 PM - 6:00 PM IST
-      scheduleKey = `STOCK_EVENING_${dateStr}`;
-      title = '📋 Evening Closing Stock Reminder';
-      body = 'Field duties closing: Please review today’s orders and submit pending stock updates.';
-    } else {
+    if (this.isCheckingReminders) {
       return 0;
     }
+    this.isCheckingReminders = true;
+    try {
+      const { dateStr, hour, minute } = this.getIstNowParts(now);
+      const totalMinutes = hour * 60 + minute;
 
-    return this.broadcastToRoles(
-      ['MR'],
-      title,
-      body,
-      { type: 'STOCK_REMINDER', channelId: 'ahtri_stock', scheduleKey },
-      scheduleKey,
-    );
+      let scheduleKey = '';
+      let title = '';
+      let body = '';
+
+      // Morning Field & Stock Reminder window: 10:00 AM - 10:30 AM IST
+      if (totalMinutes >= 10 * 60 && totalMinutes <= 10 * 60 + 30) {
+        scheduleKey = `STOCK_MORNING_${dateStr}`;
+        title = '📦 Daily Stock Check Reminder';
+        body = 'Good morning! Start your field duties and verify stock levels for your assigned headquarters.';
+      } else if (totalMinutes >= 17 * 60 + 30 && totalMinutes <= 18 * 60) {
+        // Evening Closing Stock Reminder window: 5:30 PM - 6:00 PM IST
+        scheduleKey = `STOCK_EVENING_${dateStr}`;
+        title = '📋 Evening Closing Stock Reminder';
+        body = 'Field duties closing: Please review today’s orders and submit pending stock updates.';
+      } else {
+        return 0;
+      }
+
+      return await this.broadcastToRoles(
+        ['MR'],
+        title,
+        body,
+        { type: 'STOCK_REMINDER', channelId: 'ahtri_stock', scheduleKey },
+        scheduleKey,
+      );
+    } finally {
+      this.isCheckingReminders = false;
+    }
   }
 
   public async broadcastAppUpdate(version: string, downloadUrl?: string): Promise<number> {
@@ -156,19 +166,38 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     );
     let sentCount = 0;
     for (const user of recipients) {
+      const userDedupeKey = dedupeKey ? `${user.id}::${dedupeKey}` : '';
       if (dedupeKey) {
-        const alreadySent = this.db.notifications.some(
+        if (this.dispatchedDedupeKeys.has(userDedupeKey)) continue;
+        const alreadySentLocal = this.db.notifications.some(
           (n) =>
             n.user_id === user.id &&
             (n.data_json?.scheduleKey === dedupeKey || n.data_json?.dedupeKey === dedupeKey),
         );
-        if (alreadySent) continue;
+        if (alreadySentLocal) {
+          this.dispatchedDedupeKeys.add(userDedupeKey);
+          continue;
+        }
+        const alreadySentRemote = await this.db.hasNotificationWithDedupeKey(user.id, dedupeKey);
+        if (alreadySentRemote) {
+          this.dispatchedDedupeKeys.add(userDedupeKey);
+          continue;
+        }
+        this.dispatchedDedupeKeys.add(userDedupeKey);
       }
       await this.sendPushNotification(user.id, title, body, {
         ...data,
         ...(dedupeKey ? { dedupeKey } : {}),
       });
       sentCount++;
+    }
+    if (this.dispatchedDedupeKeys.size > 5000) {
+      const iter = this.dispatchedDedupeKeys.values();
+      for (let i = 0; i < 1000; i++) {
+        const next = iter.next();
+        if (next.done) break;
+        this.dispatchedDedupeKeys.delete(next.value);
+      }
     }
     return sentCount;
   }
@@ -348,6 +377,14 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         },
         data: stringData,
       });
+      notif.data_json = {
+        ...(notif.data_json || {}),
+        fcm_sent: true,
+        fcm_sent_at: new Date().toISOString(),
+        fcm_message_id: messageId,
+      };
+      this.db.persistToDisk();
+      this.db.persistNotification(notif).catch(() => {});
       console.log(`[Push] Dispatched direct FCM push to ${userId} [channel: ${channelId}]: ${messageId}`);
     } catch (err: any) {
       console.warn(`[Push] Error dispatching FCM push to ${userId}:`, err?.code || err?.message);

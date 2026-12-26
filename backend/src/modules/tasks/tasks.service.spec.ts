@@ -144,4 +144,67 @@ describe('Tasks & 20m Geofence (Node 4 DoD Verification)', () => {
     const myCompletedTask = myTasks.find((t) => t.id === 'task-01');
     expect((myCompletedTask as any)?.duration_seconds).toBeUndefined();
   });
+
+  it('hides tasks suspended >4 days from MR endpoints while keeping them visible to Admin and restoring on unsuspend', async () => {
+    const now = Date.now();
+    const twoDaysAgo = new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString();
+    const tenDaysAgo = new Date(now - 10 * 24 * 60 * 60 * 1000).toISOString();
+    const tenDaysAgoDate = tenDaysAgo.slice(0, 10);
+
+    db.tasks.push(
+      {
+        id: 'task-susp-recent',
+        title: 'Recent Suspended Call',
+        description: '',
+        assigned_mr_id: 'usr-mr-01',
+        date: new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+        time: '10:00:00',
+        latitude: 28.5245,
+        longitude: 77.2066,
+        geofence_radius_m: 20,
+        priority: 'MEDIUM',
+        status: 'SUSPENDED',
+        suspended_at: twoDaysAgo,
+        created_by: 'usr-mgr-01',
+        created_at: twoDaysAgo,
+      } as any,
+      {
+        id: 'task-susp-old',
+        title: 'Old Suspended Call',
+        description: '',
+        assigned_mr_id: 'usr-mr-01',
+        date: tenDaysAgoDate,
+        time: '11:00:00',
+        latitude: 28.5245,
+        longitude: 77.2066,
+        geofence_radius_m: 20,
+        priority: 'MEDIUM',
+        status: 'SUSPENDED',
+        suspended_at: tenDaysAgo,
+        created_by: 'usr-mgr-01',
+        created_at: tenDaysAgo,
+      } as any,
+    );
+
+    const mrMyTasks = await service.getMyTasks('usr-mr-01');
+    expect(mrMyTasks.some((t) => t.id === 'task-susp-recent')).toBe(true);
+    expect(mrMyTasks.some((t) => t.id === 'task-susp-old')).toBe(false);
+
+    const mrFilteredList = await service.getAdminTasks(
+      { mr_id: 'usr-mr-01' },
+      { excludeStaleSuspended: true },
+    );
+    expect(mrFilteredList.some((t) => t.id === 'task-susp-recent')).toBe(true);
+    expect(mrFilteredList.some((t) => t.id === 'task-susp-old')).toBe(false);
+
+    const adminList = await service.getAdminTasks({ mr_id: 'usr-mr-01' });
+    expect(adminList.some((t) => t.id === 'task-susp-old')).toBe(true);
+
+    // Unsuspend the old task from Admin Dashboard -> immediately reappears in MR app
+    await service.unsuspendTask('task-susp-old', 'usr-admin-01');
+    const mrAfterUnsuspend = await service.getMyTasks('usr-mr-01');
+    const restored = mrAfterUnsuspend.find((t) => t.id === 'task-susp-old');
+    expect(restored).toBeDefined();
+    expect(restored?.status).toBe('ASSIGNED');
+  });
 });

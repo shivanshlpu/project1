@@ -104,6 +104,44 @@ interface TodayTasksScreenProps {
   currentUserHqName?: string;
 }
 
+const MR_SUSPENDED_VISIBILITY_DAYS = 4;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function normalizeDateToIsoForAge(dStr?: string): string {
+  if (!dStr) return '';
+  const trimmed = dStr.trim();
+  const parts = trimmed.split(/[-/]/);
+  if (parts.length === 3) {
+    if (parts[0].length === 4) {
+      return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+    }
+    if (parts[2].length === 4) {
+      return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+    }
+  }
+  return trimmed.slice(0, 10);
+}
+
+function isSuspendedBeyondVisibilityWindow(
+  task: Pick<MobileTaskItem, 'status' | 'suspended_at' | 'date'>,
+  nowMs: number = Date.now(),
+  maxDays: number = MR_SUSPENDED_VISIBILITY_DAYS,
+): boolean {
+  if (!task || task.status !== 'SUSPENDED') return false;
+  let suspendedMs = Number.NaN;
+  if (task.suspended_at) {
+    suspendedMs = Date.parse(task.suspended_at);
+  }
+  if (!Number.isFinite(suspendedMs) && task.date) {
+    const iso = normalizeDateToIsoForAge(task.date);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+      suspendedMs = Date.parse(`${iso}T00:00:00.000Z`);
+    }
+  }
+  if (!Number.isFinite(suspendedMs)) return false;
+  return nowMs - suspendedMs > maxDays * MS_PER_DAY;
+}
+
 function stripInlinePhotoForBulkCache(tasks: MobileTaskItem[]): MobileTaskItem[] {
   return tasks.map((t) => {
     if (typeof t.visit_photo === 'string' && t.visit_photo.startsWith('data:')) {
@@ -320,6 +358,7 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
 
   
   const [taskTab, setTaskTab] = useState<'AGENDA' | 'HISTORY'>('AGENDA');
+  const [agendaFilter, setAgendaFilter] = useState<'ASSIGNED' | 'SUSPENDED'>('ASSIGNED');
 
   
   const isCancelledTask = (status?: string): boolean => {
@@ -330,7 +369,10 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
 
   
   const myTasks = allTasks.filter(
-    (t) => t.assigned_mr_id === currentUserId && !isCancelledTask(t.status)
+    (t) =>
+      t.assigned_mr_id === currentUserId &&
+      !isCancelledTask(t.status) &&
+      !isSuspendedBeyondVisibilityWindow(t)
   );
   const agendaTasks = myTasks
     .filter((t) => t.status !== 'COMPLETED' && !isCancelledTask(t.status))
@@ -342,6 +384,10 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
       if (b.sequence_order !== undefined) return 1;
       return (a.time || '').localeCompare(b.time || '');
     });
+  const assignedAgendaTasks = agendaTasks.filter((t) => t.status !== 'SUSPENDED');
+  const suspendedAgendaTasks = agendaTasks.filter((t) => t.status === 'SUSPENDED');
+  const visibleAgendaTasks =
+    agendaFilter === 'SUSPENDED' ? suspendedAgendaTasks : assignedAgendaTasks;
   const historyTasks = myTasks.filter((t) => t.status === 'COMPLETED' && !isCancelledTask(t.status));
 
   
@@ -359,7 +405,11 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
         const rawAll = await AsyncStorage.getItem(`@ahtri_all_tasks_cache_${currentUserId}`);
         if (rawAll) {
           const parsed = JSON.parse(rawAll);
-          if (Array.isArray(parsed)) cachedAll = parsed.filter((t) => !isCancelledTask(t.status));
+          if (Array.isArray(parsed)) {
+            cachedAll = parsed.filter(
+              (t) => !isCancelledTask(t.status) && !isSuspendedBeyondVisibilityWindow(t)
+            );
+          }
         }
 
         let cachedCompleted: MobileTaskItem[] = [];
@@ -403,7 +453,9 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
       if (raw) {
         const cached = JSON.parse(raw);
         if (Array.isArray(cached) && cached.length > 0) {
-          setAllTasks(cached);
+          setAllTasks(
+            cached.filter((t) => !isCancelledTask(t.status) && !isSuspendedBeyondVisibilityWindow(t))
+          );
         }
       }
     } catch {}
@@ -431,7 +483,10 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
 
           
           const activeBackendTasks = data.filter(
-            (t: any) => !isCancelledTask(t.status) && !t.deleted_at
+            (t: any) =>
+              !isCancelledTask(t.status) &&
+              !t.deleted_at &&
+              !isSuspendedBeyondVisibilityWindow(t)
           );
 
           
@@ -1272,18 +1327,69 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
             </TouchableOpacity>
           </View>
 
+          {/* Task Agenda Filter Bar (Assigned vs Suspended) */}
+          <View style={styles.agendaFilterRow}>
+            <TouchableOpacity
+              style={[
+                styles.agendaFilterBtn,
+                agendaFilter === 'ASSIGNED' && styles.agendaFilterBtnAssignedActive,
+              ]}
+              onPress={() => setAgendaFilter('ASSIGNED')}
+              activeOpacity={0.75}
+            >
+              <Text
+                style={[
+                  styles.agendaFilterBtnText,
+                  agendaFilter === 'ASSIGNED' && styles.agendaFilterBtnTextActive,
+                ]}
+              >
+                Assigned Tasks ({assignedAgendaTasks.length})
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.agendaFilterBtn,
+                agendaFilter === 'SUSPENDED' && styles.agendaFilterBtnSuspendedActive,
+              ]}
+              onPress={() => setAgendaFilter('SUSPENDED')}
+              activeOpacity={0.75}
+            >
+              <Text
+                style={[
+                  styles.agendaFilterBtnText,
+                  agendaFilter === 'SUSPENDED' && styles.agendaFilterBtnSuspendedTextActive,
+                ]}
+              >
+                Suspended Tasks ({suspendedAgendaTasks.length})
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           {/* Active Agenda Task List */}
-          {agendaTasks.length === 0 ? (
+          {visibleAgendaTasks.length === 0 ? (
             <View style={[styles.emptyCard, { alignItems: 'center', paddingVertical: 28 }]}>
               <Text style={[styles.emptyText, { fontWeight: '800', color: '#0F172A', fontSize: 15, marginBottom: 6 }]}>
-                No Pending Calls Today
+                {agendaFilter === 'SUSPENDED' ? 'No Suspended Tasks' : 'No Assigned Calls Pending'}
               </Text>
               <Text style={{ fontSize: 12.5, color: '#475569', textAlign: 'center', marginBottom: 16, paddingHorizontal: 16, lineHeight: 18 }}>
-                {historyTasks.length > 0
-                  ? 'You have completed all scheduled calls. Open Completed above to review visits or add orders.'
+                {agendaFilter === 'SUSPENDED'
+                  ? 'Only tasks suspended within the last 4 days appear here. Older suspended tasks are managed on the Admin Dashboard.'
+                  : historyTasks.length > 0
+                  ? 'You have completed all assigned calls. Open Completed above to review visits or add orders.'
                   : 'When your manager assigns a visit or approves your Monthly Tour Plan, your calls will appear here.'}
               </Text>
-              {historyTasks.length > 0 && (
+              {agendaFilter === 'ASSIGNED' && suspendedAgendaTasks.length > 0 && (
+                <TouchableOpacity
+                  style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', minHeight: 44, paddingVertical: 10, paddingHorizontal: 18, borderRadius: 8, justifyContent: 'center', marginBottom: historyTasks.length > 0 ? 10 : 0 }}
+                  onPress={() => setAgendaFilter('SUSPENDED')}
+                >
+                  <Text style={{ color: '#B91C1C', fontWeight: '700', fontSize: 13 }}>
+                    View Suspended Tasks ({suspendedAgendaTasks.length})
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {agendaFilter === 'ASSIGNED' && historyTasks.length > 0 && (
                 <TouchableOpacity
                   style={{ backgroundColor: '#1A3C6E', minHeight: 44, paddingVertical: 10, paddingHorizontal: 18, borderRadius: 8, justifyContent: 'center' }}
                   onPress={() => setTaskTab('HISTORY')}
@@ -1295,7 +1401,7 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
               )}
             </View>
           ) : (
-            agendaTasks.map((task) => {
+            visibleAgendaTasks.map((task) => {
               if (isCancelledTask(task.status)) return null;
               const dist = getTaskDistance(task);
               const isOutOfRange = dist === null || dist > task.geofence_radius_m;
@@ -2702,6 +2808,44 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 12,
+  },
+  agendaFilterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginHorizontal: 14,
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  agendaFilterBtn: {
+    flex: 1,
+    minHeight: 42,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  agendaFilterBtnAssignedActive: {
+    backgroundColor: '#1A3C6E',
+    borderColor: '#1A3C6E',
+  },
+  agendaFilterBtnSuspendedActive: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#DC2626',
+  },
+  agendaFilterBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  agendaFilterBtnTextActive: {
+    color: '#FFFFFF',
+  },
+  agendaFilterBtnSuspendedTextActive: {
+    color: '#B91C1C',
   },
   segmentContainer: {
     flexDirection: 'row',

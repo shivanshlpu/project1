@@ -48,6 +48,29 @@ export function normalizeToIsoDate(dStr: string): string {
   return trimmed;
 }
 
+export const MR_SUSPENDED_VISIBILITY_DAYS = 4;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+export function isSuspendedBeyondMrWindow(
+  task: Pick<Task, 'status' | 'suspended_at' | 'date'>,
+  nowMs: number = Date.now(),
+  maxDays: number = MR_SUSPENDED_VISIBILITY_DAYS,
+): boolean {
+  if (!task || task.status !== 'SUSPENDED') return false;
+  let suspendedMs = Number.NaN;
+  if (task.suspended_at) {
+    suspendedMs = Date.parse(task.suspended_at);
+  }
+  if (!Number.isFinite(suspendedMs) && task.date) {
+    const iso = normalizeToIsoDate(task.date);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+      suspendedMs = Date.parse(`${iso}T00:00:00.000Z`);
+    }
+  }
+  if (!Number.isFinite(suspendedMs)) return false;
+  return nowMs - suspendedMs > maxDays * MS_PER_DAY;
+}
+
 export function isCancelledStatus(s?: string): boolean {
   if (!s) return false;
   const upper = s.trim().toUpperCase();
@@ -231,8 +254,16 @@ export class TasksService {
 
   async getMyTasks(mrId: string, date?: string) {
     this.checkAndSuspendOverdueTasks();
+    const nowMs = Date.now();
     return this.db.tasks
-      .filter((t) => !t.deleted_at && !isCancelledStatus(t.status) && t.assigned_mr_id === mrId && !this.isOrphanedTpTask(t))
+      .filter(
+        (t) =>
+          !t.deleted_at &&
+          !isCancelledStatus(t.status) &&
+          t.assigned_mr_id === mrId &&
+          !this.isOrphanedTpTask(t) &&
+          !isSuspendedBeyondMrWindow(t, nowMs),
+      )
       .filter((t) => (date ? t.date === date : true))
       .sort((a, b) => {
         if (a.sequence_order !== undefined && b.sequence_order !== undefined) {
@@ -857,10 +888,16 @@ export class TasksService {
     };
   }
 
-  async getAdminTasks(filter: { mr_id?: string; status?: string; startDate?: string; endDate?: string }) {
+  async getAdminTasks(
+    filter: { mr_id?: string; status?: string; startDate?: string; endDate?: string },
+    options?: { excludeStaleSuspended?: boolean },
+  ) {
     this.checkAndSuspendOverdueTasks();
+    const nowMs = Date.now();
+    const excludeStale = Boolean(options?.excludeStaleSuspended);
     return this.db.tasks
       .filter((t) => !t.deleted_at && (filter.status === 'CANCELLED' || !isCancelledStatus(t.status)) && !this.isOrphanedTpTask(t))
+      .filter((t) => (excludeStale ? !isSuspendedBeyondMrWindow(t, nowMs) : true))
       .filter((t) => (filter.mr_id ? t.assigned_mr_id === filter.mr_id : true))
       .filter((t) => (filter.status ? t.status === filter.status : true))
       .filter((t) => (filter.startDate ? t.date >= filter.startDate : true))

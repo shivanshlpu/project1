@@ -16,11 +16,13 @@ import {
   Trash2,
   Check,
   ArrowRight,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { ApprovalItem } from '../types';
 import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormatter';
 import { getApiBaseUrl } from '../utils/apiHelper';
-import { showCenteredNotice } from '../components/CenteredModalNotice';
+import { showCenteredNotice, showConfirmModal } from '../components/CenteredModalNotice';
 import { markTaskAsDeleted, getDeletedTaskIds } from '../utils/deletedTasksStore';
 
 const DECIDED_STORAGE_KEY = 'ahtri_decided_approvals';
@@ -55,6 +57,44 @@ interface SuspendedTaskItem {
   status: string;
   priority?: string;
 }
+
+const MR_SUSPENDED_WINDOW_MS = 4 * 24 * 60 * 60 * 1000;
+
+const normalizeTaskDateKey = (dateStr?: string, fallbackIso?: string): string => {
+  const raw = (dateStr || fallbackIso || '').trim();
+  if (!raw) return 'UNKNOWN';
+  const isoMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+  }
+  const dmyMatch = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (dmyMatch) {
+    return `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
+  }
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return 'UNKNOWN';
+};
+
+const isTaskHiddenFromMr = (st: SuspendedTaskItem): boolean => {
+  let suspendedMs = Number.NaN;
+  if (st.suspended_at) {
+    suspendedMs = Date.parse(st.suspended_at);
+  }
+  if (!Number.isFinite(suspendedMs) && st.date) {
+    const key = normalizeTaskDateKey(st.date);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(key)) {
+      suspendedMs = Date.parse(`${key}T00:00:00.000Z`);
+    }
+  }
+  if (!Number.isFinite(suspendedMs)) return false;
+  return Date.now() - suspendedMs > MR_SUSPENDED_WINDOW_MS;
+};
 
 interface RouteChangeRequestItem {
   id: string;
@@ -98,6 +138,8 @@ export const ApprovalsView: React.FC = () => {
   }, [filterType, filterStatus]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [unsuspendingId, setUnsuspendingId] = useState<string | null>(null);
+  const [bulkUnsuspendingDate, setBulkUnsuspendingDate] = useState<string | null>(null);
+  const [expandedSuspendedDates, setExpandedSuspendedDates] = useState<Record<string, boolean>>({});
 
   
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
@@ -287,6 +329,77 @@ export const ApprovalsView: React.FC = () => {
   };
 
   
+  const handleUnsuspendDateBatch = async (
+    dateKey: string,
+    displayDate: string,
+    tasks: SuspendedTaskItem[],
+  ) => {
+    if (tasks.length === 0 || bulkUnsuspendingDate) return;
+    const confirmed = await showConfirmModal({
+      title: `Approve Batch for ${displayDate}`,
+      message: `Unsuspend all ${tasks.length} suspended task(s) scheduled for ${displayDate}?\n\nEach task will be reset to today's date and become immediately visible again in the MR app.`,
+      type: 'confirm',
+      confirmText: `Approve All (${tasks.length})`,
+      cancelText: 'Cancel',
+    });
+    if (!confirmed) return;
+
+    setBulkUnsuspendingDate(dateKey);
+    const apiUrl = getApiBaseUrl();
+    const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+
+    const succeededIds = new Set<string>();
+    const newlyResolved: { id: string; title: string; assigned_mr_name: string; resolvedAt: string }[] = [];
+    const nowFmt = formatDateTimeDDMMYYYY(new Date());
+
+    for (const st of tasks) {
+      try {
+        const res = await fetch(`${apiUrl}/tasks/${st.id}/unsuspend`, {
+          method: 'POST',
+          headers,
+        });
+        if (res.ok) {
+          succeededIds.add(st.id);
+          newlyResolved.push({
+            id: st.id,
+            title: st.title,
+            assigned_mr_name: st.assigned_mr_name,
+            resolvedAt: nowFmt,
+          });
+        }
+      } catch {}
+    }
+
+    if (succeededIds.size > 0) {
+      setSuspendedTasks((prev) => prev.filter((t) => !succeededIds.has(t.id)));
+      setResolvedTasks((prev) => [...newlyResolved, ...prev]);
+      window.dispatchEvent(new Event('ahtri_approvals_updated'));
+      window.dispatchEvent(new Event('ahtri_tasks_updated'));
+    }
+
+    const failedCount = tasks.length - succeededIds.size;
+    showCenteredNotice({
+      title: failedCount === 0 ? 'Batch Approved' : 'Batch Partially Approved',
+      message:
+        failedCount === 0
+          ? `Successfully unsuspended all ${succeededIds.size} task(s) for ${displayDate}.`
+          : `Unsuspended ${succeededIds.size} task(s); ${failedCount} failed. Please retry the remaining task(s).`,
+      type: failedCount === 0 ? 'success' : 'warning',
+    });
+    setBulkUnsuspendingDate(null);
+  };
+
+  const toggleSuspendedDateGroup = (dateKey: string) => {
+    setExpandedSuspendedDates((prev) => ({
+      ...prev,
+      [dateKey]: !prev[dateKey],
+    }));
+  };
+
   const handleDeleteSuspendedTask = async (taskId: string, title: string) => {
     showCenteredNotice({
       title: 'Delete Task',
@@ -456,6 +569,49 @@ export const ApprovalsView: React.FC = () => {
 
   const pendingApprovalsCount = approvals.filter((a) => a.status === 'PENDING').length;
   const pendingSuspendedCount = suspendedTasks.length;
+
+  const suspendedDateGroups = (() => {
+    const map = new Map<string, SuspendedTaskItem[]>();
+    for (const st of suspendedTasks) {
+      const key = normalizeTaskDateKey(st.date, st.suspended_at);
+      const list = map.get(key) || [];
+      list.push(st);
+      map.set(key, list);
+    }
+    return Array.from(map.entries())
+      .sort(([a], [b]) => {
+        if (a === 'UNKNOWN') return 1;
+        if (b === 'UNKNOWN') return -1;
+        return b.localeCompare(a);
+      })
+      .map(([dateKey, tasks]) => {
+        const mrNames = new Set(tasks.map((t) => t.assigned_mr_name || 'MR'));
+        const staleCount = tasks.filter(isTaskHiddenFromMr).length;
+        return {
+          dateKey,
+          displayDate: dateKey === 'UNKNOWN' ? 'Unknown Date' : formatDateDDMMYYYY(dateKey),
+          tasks,
+          mrCount: mrNames.size,
+          staleCount,
+        };
+      });
+  })();
+
+  const allSuspendedExpanded =
+    suspendedDateGroups.length > 0 &&
+    suspendedDateGroups.every((g) => Boolean(expandedSuspendedDates[g.dateKey]));
+
+  const toggleAllSuspendedGroups = () => {
+    if (allSuspendedExpanded) {
+      setExpandedSuspendedDates({});
+    } else {
+      const next: Record<string, boolean> = {};
+      suspendedDateGroups.forEach((g) => {
+        next[g.dateKey] = true;
+      });
+      setExpandedSuspendedDates(next);
+    }
+  };
   const pendingRcrCount = routeChangeRequests.filter((r) => r.status === 'PENDING').length;
   const totalPendingActionCount = pendingApprovalsCount + pendingSuspendedCount + pendingRcrCount;
 
@@ -616,89 +772,209 @@ export const ApprovalsView: React.FC = () => {
             </tr>
           </thead>
           <tbody>
-            {/* 1. SUSPENDED TASKS SECTION (when filter matches) */}
+            {/* 1. SUSPENDED TASKS SECTION — Date-Grouped Batch View */}
             {(filterType === 'ALL' || filterType === 'SUSPENDED_TASK') && (
               <>
+                {filterStatus === 'PENDING' && suspendedDateGroups.length > 0 && (
+                  <tr style={{ background: '#F8FAFC' }}>
+                    <td colSpan={6} style={{ padding: '8px 14px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                        <span style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A' }}>
+                          Suspended Task Batches ({suspendedDateGroups.length} date{suspendedDateGroups.length === 1 ? '' : 's'} • {pendingSuspendedCount} task{pendingSuspendedCount === 1 ? '' : 's'})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={toggleAllSuspendedGroups}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '6px',
+                            border: '1px solid #CBD5E1',
+                            background: '#FFFFFF',
+                            color: '#334155',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {allSuspendedExpanded ? 'Collapse All Dates' : 'Expand All Dates'}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
                 {filterStatus === 'PENDING' &&
-                  suspendedTasks.map((st) => (
-                    <tr key={`task-${st.id}`} style={{ background: '#FFF5F5' }}>
-                      <td>
-                        <span className="status-pill alert" style={{ fontWeight: 700 }}>
-                          <AlertTriangle size={11} style={{ marginRight: 4 }} />
-                          Suspended Task
-                        </span>
-                      </td>
-                      <td style={{ fontWeight: 600, color: '#1E293B' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                          <User size={13} color="#64748B" />
-                          <span>{st.assigned_mr_name}</span>
-                        </div>
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 600, color: '#0F172A', marginBottom: 2 }}>{st.title}</div>
-                        <div style={{ fontSize: '11.5px', color: '#64748B', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <MapPin size={11} color="#94A3B8" />
-                          <span>{st.location_name}</span>
-                          <span style={{ color: '#DC2626', marginLeft: 6, fontWeight: 600 }}>
-                            • Overdue &gt;24h without visit. Mobile access locked.
-                          </span>
-                        </div>
-                      </td>
-                      <td style={{ color: 'var(--color-text-secondary)', fontSize: '12px' }}>
-                        {formatDateDDMMYYYY(st.suspended_at || st.date)}
-                      </td>
-                      <td>
-                        <span className="status-pill alert">
-                          <span className="status-dot alert"></span>
-                          SUSPENDED
-                        </span>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <button
-                            className="btn-enterprise success sm"
-                            onClick={() => handleUnsuspendTask(st.id, st.assigned_mr_name, st.title)}
-                            disabled={unsuspendingId === st.id}
-                            style={{
-                              background: '#0F8B5A',
-                              color: '#FFFFFF',
-                              border: 'none',
-                              cursor: unsuspendingId === st.id ? 'wait' : 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                            }}
-                            title="Reset task date to today and unlock MR on mobile app"
-                          >
-                            <ShieldCheck size={13} />
-                            {unsuspendingId === st.id ? '...' : 'Approve'}
-                          </button>
+                  suspendedDateGroups.map((group) => {
+                    const isExpanded = Boolean(expandedSuspendedDates[group.dateKey]);
+                    const isBatchBusy = bulkUnsuspendingDate === group.dateKey;
+                    return (
+                      <React.Fragment key={`susp-group-${group.dateKey}`}>
+                        <tr
+                          onClick={() => toggleSuspendedDateGroup(group.dateKey)}
+                          style={{
+                            background: isExpanded ? '#FEE2E2' : '#FEF2F2',
+                            cursor: 'pointer',
+                            borderTop: '2px solid #FECACA',
+                          }}
+                        >
+                          <td colSpan={5} style={{ padding: '10px 14px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              {isExpanded ? (
+                                <ChevronDown size={16} color="#991B1B" />
+                              ) : (
+                                <ChevronRight size={16} color="#991B1B" />
+                              )}
+                              <Calendar size={14} color="#DC2626" />
+                              <span style={{ fontWeight: 800, fontSize: '13px', color: '#7F1D1D' }}>
+                                {group.displayDate}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                  background: '#DC2626',
+                                  color: '#FFFFFF',
+                                }}
+                              >
+                                {group.tasks.length} task{group.tasks.length === 1 ? '' : 's'}
+                              </span>
+                              <span style={{ fontSize: '11.5px', color: '#7F1D1D' }}>
+                                • {group.mrCount} MR{group.mrCount === 1 ? '' : 's'}
+                              </span>
+                              {group.staleCount > 0 && (
+                                <span
+                                  style={{
+                                    fontSize: '10.5px',
+                                    fontWeight: 700,
+                                    padding: '2px 7px',
+                                    borderRadius: '4px',
+                                    background: '#FEF3C7',
+                                    color: '#92400E',
+                                    border: '1px solid #FCD34D',
+                                  }}
+                                >
+                                  {group.staleCount} hidden from MR (&gt;4d)
+                                </span>
+                              )}
+                              <span style={{ fontSize: '11px', color: '#991B1B', marginLeft: 4 }}>
+                                ({isExpanded ? 'Click to collapse' : 'Click to expand'})
+                              </span>
+                            </div>
+                          </td>
+                          <td style={{ padding: '10px 14px' }} onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              className="btn-enterprise success sm"
+                              disabled={Boolean(bulkUnsuspendingDate)}
+                              onClick={() => handleUnsuspendDateBatch(group.dateKey, group.displayDate, group.tasks)}
+                              style={{
+                                background: '#0F8B5A',
+                                color: '#FFFFFF',
+                                border: 'none',
+                                cursor: bulkUnsuspendingDate ? 'wait' : 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                              }}
+                              title={`Unsuspend all ${group.tasks.length} tasks for ${group.displayDate}`}
+                            >
+                              <ShieldCheck size={13} />
+                              {isBatchBusy ? 'Approving...' : `Approve Date (${group.tasks.length})`}
+                            </button>
+                          </td>
+                        </tr>
+                        {isExpanded &&
+                          group.tasks.map((st) => {
+                            const hiddenFromMr = isTaskHiddenFromMr(st);
+                            return (
+                              <tr key={`task-${st.id}`} style={{ background: '#FFF5F5' }}>
+                                <td>
+                                  <span className="status-pill alert" style={{ fontWeight: 700 }}>
+                                    <AlertTriangle size={11} style={{ marginRight: 4 }} />
+                                    Suspended Task
+                                  </span>
+                                </td>
+                                <td style={{ fontWeight: 600, color: '#1E293B' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                    <User size={13} color="#64748B" />
+                                    <span>{st.assigned_mr_name}</span>
+                                  </div>
+                                </td>
+                                <td>
+                                  <div style={{ fontWeight: 600, color: '#0F172A', marginBottom: 2 }}>{st.title}</div>
+                                  <div style={{ fontSize: '11.5px', color: '#64748B', display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                                    <MapPin size={11} color="#94A3B8" />
+                                    <span>{st.location_name}</span>
+                                    <span style={{ color: '#DC2626', marginLeft: 4, fontWeight: 600 }}>
+                                      • {hiddenFromMr ? 'Admin Only (>4d suspended)' : 'Overdue >24h • Locked on MR app'}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td style={{ color: 'var(--color-text-secondary)', fontSize: '12px' }}>
+                                  <div>{formatDateDDMMYYYY(st.date || st.suspended_at)}</div>
+                                  {st.suspended_at && (
+                                    <div style={{ fontSize: '10.5px', color: '#94A3B8' }}>
+                                      Susp: {formatDateDDMMYYYY(st.suspended_at)}
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  <span className="status-pill alert">
+                                    <span className="status-dot alert"></span>
+                                    {hiddenFromMr ? 'ADMIN ONLY' : 'SUSPENDED'}
+                                  </span>
+                                </td>
+                                <td>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    <button
+                                      className="btn-enterprise success sm"
+                                      onClick={() => handleUnsuspendTask(st.id, st.assigned_mr_name, st.title)}
+                                      disabled={unsuspendingId === st.id || isBatchBusy}
+                                      style={{
+                                        background: '#0F8B5A',
+                                        color: '#FFFFFF',
+                                        border: 'none',
+                                        cursor: unsuspendingId === st.id ? 'wait' : 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                      }}
+                                      title="Reset task date to today and unlock MR on mobile app"
+                                    >
+                                      <ShieldCheck size={13} />
+                                      {unsuspendingId === st.id ? '...' : 'Approve'}
+                                    </button>
 
-                          <button
-                            onClick={() => handleDeleteSuspendedTask(st.id, st.title)}
-                            disabled={deletingTaskId === st.id}
-                            style={{
-                              padding: '5px 8px',
-                              borderRadius: '4px',
-                              border: '1px solid #FCA5A5',
-                              background: '#FFFFFF',
-                              color: '#DC2626',
-                              fontSize: '11px',
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '3px',
-                            }}
-                            title="Delete this task permanently"
-                          >
-                            <Trash2 size={12} />
-                            Delete
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                                    <button
+                                      onClick={() => handleDeleteSuspendedTask(st.id, st.title)}
+                                      disabled={deletingTaskId === st.id || isBatchBusy}
+                                      style={{
+                                        padding: '5px 8px',
+                                        borderRadius: '4px',
+                                        border: '1px solid #FCA5A5',
+                                        background: '#FFFFFF',
+                                        color: '#DC2626',
+                                        fontSize: '11px',
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '3px',
+                                      }}
+                                      title="Delete this task permanently"
+                                    >
+                                      <Trash2 size={12} />
+                                      Delete
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </React.Fragment>
+                    );
+                  })}
 
                 {filterStatus === 'RESOLVED' &&
                   resolvedTasks.map((rt) => (
@@ -915,38 +1191,116 @@ export const ApprovalsView: React.FC = () => {
       {/* Mobile Approvals Card List (<= 768px) */}
       <div className="mobile-card-view">
         <div className="mobile-record-list">
-          {(filterType === 'ALL' || filterType === 'SUSPENDED_TASK') && filterStatus === 'PENDING' && suspendedTasks.map((st) => (
-            <div key={`mob-st-${st.id}`} className="mobile-record-card" style={{ borderColor: '#FECACA', background: '#FFF5F5' }}>
-              <div className="mobile-record-header">
-                <div>
-                  <div className="mobile-record-title">{st.title}</div>
-                  <div style={{ fontSize: 12, color: '#64748B' }}>{st.assigned_mr_name} • {st.location_name}</div>
-                </div>
-                <span className="status-pill alert">Suspended Task</span>
-              </div>
-              <div style={{ fontSize: 12, color: '#B91C1C' }}>
-                Overdue &gt;24h ({formatDateDDMMYYYY(st.suspended_at || st.date)})
-              </div>
-              <div className="mobile-record-actions">
-                <button
-                  type="button"
-                  className="btn-enterprise success sm"
-                  disabled={unsuspendingId === st.id}
-                  onClick={() => handleUnsuspendTask(st.id, st.assigned_mr_name, st.title)}
-                >
-                  <ShieldCheck size={13} /> {unsuspendingId === st.id ? '...' : 'Approve'}
-                </button>
-                <button
-                  type="button"
-                  className="btn-enterprise danger sm"
-                  disabled={deletingTaskId === st.id}
-                  onClick={() => handleDeleteSuspendedTask(st.id, st.title)}
-                >
-                  <Trash2 size={13} /> Delete
-                </button>
-              </div>
+          {(filterType === 'ALL' || filterType === 'SUSPENDED_TASK') && filterStatus === 'PENDING' && suspendedDateGroups.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: '#0F172A' }}>
+                Date Batches ({suspendedDateGroups.length})
+              </span>
+              <button
+                type="button"
+                onClick={toggleAllSuspendedGroups}
+                className="btn-enterprise secondary sm"
+              >
+                {allSuspendedExpanded ? 'Collapse All' : 'Expand All'}
+              </button>
             </div>
-          ))}
+          )}
+          {(filterType === 'ALL' || filterType === 'SUSPENDED_TASK') && filterStatus === 'PENDING' && suspendedDateGroups.map((group) => {
+            const isExpanded = Boolean(expandedSuspendedDates[group.dateKey]);
+            const isBatchBusy = bulkUnsuspendingDate === group.dateKey;
+            return (
+              <div
+                key={`mob-sg-${group.dateKey}`}
+                style={{
+                  border: '1px solid #FECACA',
+                  borderRadius: 10,
+                  overflow: 'hidden',
+                  background: '#FFFFFF',
+                }}
+              >
+                <div
+                  onClick={() => toggleSuspendedDateGroup(group.dateKey)}
+                  style={{
+                    background: isExpanded ? '#FEE2E2' : '#FEF2F2',
+                    padding: '10px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {isExpanded ? <ChevronDown size={16} color="#991B1B" /> : <ChevronRight size={16} color="#991B1B" />}
+                      <Calendar size={14} color="#DC2626" />
+                      <strong style={{ fontSize: 13.5, color: '#7F1D1D' }}>{group.displayDate}</strong>
+                      <span className="status-pill alert" style={{ fontSize: 10.5 }}>
+                        {group.tasks.length} task{group.tasks.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <span style={{ fontSize: 11, color: '#7F1D1D', fontWeight: 600 }}>
+                      {group.mrCount} MR{group.mrCount === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={{ fontSize: 11, color: '#991B1B' }}>
+                      {group.staleCount > 0 ? `${group.staleCount} hidden from MR (>4d)` : 'Tap to view tasks'}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-enterprise success sm"
+                      disabled={Boolean(bulkUnsuspendingDate)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleUnsuspendDateBatch(group.dateKey, group.displayDate, group.tasks);
+                      }}
+                    >
+                      <ShieldCheck size={13} /> {isBatchBusy ? 'Approving...' : `Approve All (${group.tasks.length})`}
+                    </button>
+                  </div>
+                </div>
+                {isExpanded && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 8, background: '#FFF5F5' }}>
+                    {group.tasks.map((st) => {
+                      const hiddenFromMr = isTaskHiddenFromMr(st);
+                      return (
+                        <div key={`mob-st-${st.id}`} className="mobile-record-card" style={{ borderColor: '#FECACA', background: '#FFFFFF' }}>
+                          <div className="mobile-record-header">
+                            <div>
+                              <div className="mobile-record-title">{st.title}</div>
+                              <div style={{ fontSize: 12, color: '#64748B' }}>{st.assigned_mr_name} • {st.location_name}</div>
+                            </div>
+                            <span className="status-pill alert">{hiddenFromMr ? 'Admin Only' : 'Suspended'}</span>
+                          </div>
+                          <div style={{ fontSize: 12, color: '#B91C1C' }}>
+                            {hiddenFromMr ? 'Suspended >4 days (hidden from MR)' : 'Overdue >24h'} ({formatDateDDMMYYYY(st.suspended_at || st.date)})
+                          </div>
+                          <div className="mobile-record-actions">
+                            <button
+                              type="button"
+                              className="btn-enterprise success sm"
+                              disabled={unsuspendingId === st.id || isBatchBusy}
+                              onClick={() => handleUnsuspendTask(st.id, st.assigned_mr_name, st.title)}
+                            >
+                              <ShieldCheck size={13} /> {unsuspendingId === st.id ? '...' : 'Approve'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-enterprise danger sm"
+                              disabled={deletingTaskId === st.id || isBatchBusy}
+                              onClick={() => handleDeleteSuspendedTask(st.id, st.title)}
+                            >
+                              <Trash2 size={13} /> Delete
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
 
           {(filterType === 'ALL' || filterType === 'LEAVE') && approvals.filter((a) => {
             if (filterStatus === 'PENDING') return a.status === 'PENDING';

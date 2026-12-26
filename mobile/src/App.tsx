@@ -359,7 +359,7 @@ export default function App() {
     NotificationService.registerForRemotePushNotifications(currentUserId).catch(() => {});
 
     // Load existing seen task IDs from disk
-    AsyncStorage.getItem(`@ahtri_seen_task_ids_${currentUserId}`)
+    const seenTasksLoaded = AsyncStorage.getItem(`@ahtri_seen_task_ids_${currentUserId}`)
       .then((raw) => {
         if (raw) {
           try {
@@ -372,8 +372,8 @@ export default function App() {
       })
       .catch(() => {});
 
-    // Load existing seen notification IDs from disk
-    AsyncStorage.getItem(`@ahtri_seen_notif_ids_${currentUserId}`)
+    // Load existing seen notification IDs (and dedupeKeys) from disk BEFORE polling
+    const seenNotifsLoaded = AsyncStorage.getItem(`@ahtri_seen_notif_ids_${currentUserId}`)
       .then((raw) => {
         if (raw) {
           try {
@@ -386,10 +386,45 @@ export default function App() {
       })
       .catch(() => {});
 
+    const persistSeenNotifKeys = () => {
+      AsyncStorage.setItem(
+        `@ahtri_seen_notif_ids_${currentUserId}`,
+        JSON.stringify(Array.from(seenNotifIdsRef.current).slice(-300))
+      ).catch(() => {});
+    };
+
+    const markIncomingPushSeen = (data: any) => {
+      if (!data) return;
+      const notifId = typeof data.notificationId === 'string' ? data.notificationId : typeof data.id === 'string' ? data.id : '';
+      const dedupeKey = typeof data.dedupeKey === 'string' ? data.dedupeKey : typeof data.scheduleKey === 'string' ? data.scheduleKey : '';
+      let changed = false;
+      if (notifId && !seenNotifIdsRef.current.has(notifId)) {
+        seenNotifIdsRef.current.add(notifId);
+        changed = true;
+        ApiConfig.authorizedFetch(`/notifications/read/${encodeURIComponent(notifId)}`, {
+          method: 'PATCH',
+        }, { overrideUserId: currentUserId }).catch(() => {});
+      }
+      if (dedupeKey && !seenNotifIdsRef.current.has(`key:${dedupeKey}`)) {
+        seenNotifIdsRef.current.add(`key:${dedupeKey}`);
+        changed = true;
+      }
+      if (changed) {
+        persistSeenNotifKeys();
+      }
+    };
+
+    // Record pushes delivered directly by Firebase FCM so polling never re-fires them as duplicates
+    const receivedPushSub = Notifications.addNotificationReceivedListener((notification) => {
+      markIncomingPushSeen(notification?.request?.content?.data);
+    });
+
     const syncTasksAndNotifications = async () => {
       if (isSyncingTasksRef.current || !isMounted || AppState.currentState !== 'active') return;
       isSyncingTasksRef.current = true;
       try {
+        await Promise.all([seenTasksLoaded, seenNotifsLoaded]);
+        if (!isMounted || AppState.currentState !== 'active') return;
         // A. Sync tasks assigned to this MR
         const tasksRes = await ApiConfig.authorizedFetch(`/tasks?mr_id=${encodeURIComponent(currentUserId)}`, { method: 'GET' }, {
           overrideUserId: currentUserId,
@@ -434,35 +469,52 @@ export default function App() {
           }
         }
 
-        // B. Sync server push notifications (e.g. stock reminders)
+        // B. Sync server push notifications — NEVER duplicate alerts already sent via Firebase FCM
         const notifsRes = await ApiConfig.authorizedFetch('/notifications/my?unread=true', { method: 'GET' }, {
           overrideUserId: currentUserId,
         });
         if (notifsRes.ok && isMounted) {
           const notifsData = await notifsRes.json();
           if (Array.isArray(notifsData)) {
+            const nowMs = Date.now();
             for (const notif of notifsData) {
-              if (!seenNotifIdsRef.current.has(notif.id)) {
-                seenNotifIdsRef.current.add(notif.id);
-                const channelId =
-                  notif.data_json?.channelId ||
-                  (notif.type === 'STOCK_REMINDER' ? 'ahtri_stock' : 'ahtri_tasks');
+              const dedupeKey = notif.data_json?.dedupeKey || notif.data_json?.scheduleKey || '';
+              const seenById = seenNotifIdsRef.current.has(notif.id);
+              const seenByKey = Boolean(dedupeKey && seenNotifIdsRef.current.has(`key:${dedupeKey}`));
+              const alreadySentViaFcm = notif.data_json?.fcm_sent === true;
+              const createdMs = notif.created_at ? Date.parse(notif.created_at) : Number.NaN;
+              const isOldStockReminder =
+                notif.type === 'STOCK_REMINDER' &&
+                Number.isFinite(createdMs) &&
+                nowMs - createdMs > 10 * 60 * 1000;
 
-                NotificationService.sendSystemNotification(notif.title, notif.body, channelId, {
-                  ...notif.data_json,
-                  type: notif.type,
-                  id: notif.id,
-                });
+              if (!seenById && !seenByKey) {
+                seenNotifIdsRef.current.add(notif.id);
+                if (dedupeKey) {
+                  seenNotifIdsRef.current.add(`key:${dedupeKey}`);
+                }
+
+                // Only trigger a local fallback notification when FCM did NOT already deliver it
+                // and it is not a stale STOCK_REMINDER from earlier in the day
+                if (!alreadySentViaFcm && !isOldStockReminder) {
+                  const channelId =
+                    notif.data_json?.channelId ||
+                    (notif.type === 'STOCK_REMINDER' ? 'ahtri_stock' : 'ahtri_tasks');
+
+                  NotificationService.sendSystemNotification(notif.title, notif.body, channelId, {
+                    ...notif.data_json,
+                    type: notif.type,
+                    id: notif.id,
+                    notificationId: notif.id,
+                  });
+                }
 
                 ApiConfig.authorizedFetch(`/notifications/read/${encodeURIComponent(notif.id)}`, {
                   method: 'PATCH',
                 }, { overrideUserId: currentUserId }).catch(() => {});
               }
             }
-            await AsyncStorage.setItem(
-              `@ahtri_seen_notif_ids_${currentUserId}`,
-              JSON.stringify(Array.from(seenNotifIdsRef.current).slice(-200))
-            ).catch(() => {});
+            persistSeenNotifKeys();
           }
         }
       } catch {
@@ -490,6 +542,7 @@ export default function App() {
       clearTimeout(initialTimer);
       clearInterval(interval);
       subscription.remove();
+      receivedPushSub.remove();
     };
   }, [currentUser?.id]);
 

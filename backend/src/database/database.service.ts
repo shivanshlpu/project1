@@ -4644,6 +4644,29 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     } catch {}
   }
 
+  public async hasNotificationWithDedupeKey(userId: string, dedupeKey: string): Promise<boolean> {
+    if (!this.supabase?.isConnected || !this.hasNotificationsTable || !userId || !dedupeKey) {
+      return false;
+    }
+    const client = this.supabase.getClient();
+    if (!client) return false;
+    try {
+      const { data, error } = await client
+        .from('notifications')
+        .select('id')
+        .eq('user_id', userId)
+        .or(`data_json->>dedupeKey.eq.${dedupeKey},data_json->>scheduleKey.eq.${dedupeKey}`)
+        .limit(1);
+      if (error) {
+        if (this.isMissingSchemaError(error)) this.hasNotificationsTable = false;
+        return false;
+      }
+      return Array.isArray(data) && data.length > 0;
+    } catch {
+      return false;
+    }
+  }
+
   public async markNotificationReadInSupabase(userId: string, readAt: string, notifId?: string): Promise<void> {
     if (!this.supabase?.isConnected || !this.hasNotificationsTable) return;
     const client = this.supabase.getClient();

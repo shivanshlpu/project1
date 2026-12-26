@@ -85,4 +85,35 @@ describe('NotificationsService FCM Scheduler & Broadcast Verification', () => {
     const secondCount = await service.broadcastAppUpdate('1.0.66', 'https://github.com/shivanshlpu/project1/releases/download/v1.0.66/ahtri-ffa-mobile.apk');
     expect(secondCount).toBe(0);
   });
+
+  it('prevents duplicate reminder dispatches across concurrent calls and after notification array pruning', async () => {
+    const spy = jest.spyOn(service, 'sendPushNotification');
+    const morningIstUtc = new Date('2026-12-26T04:35:00.000Z');
+
+    const [first, second] = await Promise.all([
+      service.checkScheduledStockReminders(morningIstUtc),
+      service.checkScheduledStockReminders(morningIstUtc),
+    ]);
+    expect(first).toBeGreaterThan(0);
+    expect(second).toBe(0);
+
+    // Simulate the in-memory notifications cap pruning older records
+    db.notifications = [];
+    const sentAfterPrune = await service.checkScheduledStockReminders(morningIstUtc);
+    expect(sentAfterPrune).toBe(0);
+
+    // Simulate a remote Supabase dedupe hit after a fresh restart
+    const freshModule = await Test.createTestingModule({
+      imports: [DatabaseModule],
+      providers: [NotificationsService],
+    }).compile();
+    const freshService = freshModule.get<NotificationsService>(NotificationsService);
+    const freshDb = freshModule.get<DatabaseService>(DatabaseService);
+    await freshDb.onModuleInit();
+    jest.spyOn(freshDb, 'hasNotificationWithDedupeKey').mockResolvedValue(true);
+    const freshSent = await freshService.checkScheduledStockReminders(morningIstUtc);
+    expect(freshSent).toBe(0);
+    freshService.onModuleDestroy();
+    expect(spy).toHaveBeenCalledTimes(first);
+  });
 });

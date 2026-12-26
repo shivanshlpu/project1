@@ -145,7 +145,11 @@ export class TasksController {
     @CurrentUser() user?: any,
   ) {
     const effectiveMrId = user?.role === 'MR' ? user.id : mrId;
-    return this.tasksService.getAdminTasks({ mr_id: effectiveMrId, status, startDate, endDate });
+    const isMr = user?.role === 'MR';
+    return this.tasksService.getAdminTasks(
+      { mr_id: effectiveMrId, status, startDate, endDate },
+      { excludeStaleSuspended: isMr },
+    );
   }
 
   @Delete(':id')
