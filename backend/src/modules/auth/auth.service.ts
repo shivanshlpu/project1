@@ -174,9 +174,7 @@ export class AuthService {
           if (!this.db.supabase.isConnected) {
             await this.db.supabase.initializeClient();
           }
-          await this.db.supabase.upsertUser({
-            id: user.id,
-            email: user.email,
+          await this.db.supabase.updateUserFields(user.id, {
             device_id: user.device_id,
             device_model: user.device_model,
             device_bound_at: user.device_bound_at,
@@ -193,13 +191,10 @@ export class AuthService {
       if (!this.db.supabase.isConnected) {
         await this.db.supabase.initializeClient();
       }
-      await this.db.supabase.upsertUser({
-        id: user.id,
-        email: user.email,
+      await this.db.supabase.updateUserFields(user.id, {
         device_id: user.device_id,
         device_model: user.device_model,
         device_bound_at: user.device_bound_at,
-        last_login_at: user.last_login_at,
       });
     }
     return this.generateAuthPayload(user);
@@ -264,9 +259,7 @@ export class AuthService {
     this.db.persistToDisk();
 
     if (this.db.supabase?.isConnected) {
-      await this.db.supabase.upsertUser({
-        id: user.id,
-        email: user.email,
+      await this.db.supabase.updateUserFields(user.id, {
         device_id: user.device_id,
         device_model: user.device_model,
         device_bound_at: user.device_bound_at,
@@ -307,9 +300,7 @@ export class AuthService {
     this.db.persistToDisk();
 
     if (this.db.supabase?.isConnected) {
-      await this.db.supabase.upsertUser({
-        id: user.id,
-        email: user.email,
+      await this.db.supabase.updateUserFields(user.id, {
         device_id: user.device_id,
         device_model: user.device_model,
         device_bound_at: user.device_bound_at,
@@ -398,13 +389,10 @@ export class AuthService {
     this.db.persistToDisk();
 
     if (this.db.supabase?.isConnected) {
-      await this.db.supabase.upsertUser({
-        id: user.id,
-        email: user.email,
+      await this.db.supabase.updateUserFields(user.id, {
         device_id: user.device_id,
         device_model: user.device_model,
         device_bound_at: user.device_bound_at,
-        last_login_at: user.last_login_at,
       });
     }
 
@@ -441,9 +429,7 @@ export class AuthService {
       if (!this.db.supabase.isConnected) {
         await this.db.supabase.initializeClient();
       }
-      await this.db.supabase.upsertUser({
-        id: user.id,
-        email: user.email,
+      await this.db.supabase.updateUserFields(user.id, {
         device_id: null,
         device_model: null,
         device_bound_at: null,

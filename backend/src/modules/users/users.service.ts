@@ -453,9 +453,7 @@ export class UsersService {
     this.revokeUserRefreshTokens(user.id);
     this.db.persistToDisk();
     if (this.db.supabase?.isConnected) {
-      await this.db.supabase.upsertUser({
-        id: user.id,
-        email: user.email,
+      await this.db.supabase.updateUserFields(user.id, {
         status: 'SUSPENDED',
       });
     }
@@ -550,9 +548,7 @@ export class UsersService {
       if (!this.db.supabase.isConnected) {
         await this.db.supabase.initializeClient();
       }
-      await this.db.supabase.upsertUser({
-        id: user.id,
-        email: user.email,
+      await this.db.supabase.updateUserFields(user.id, {
         device_id: null,
         device_model: null,
         device_bound_at: null,

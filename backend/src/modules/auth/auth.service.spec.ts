@@ -229,10 +229,12 @@ describe('AuthService (Node 1 DoD Verification)', () => {
       logged_out: false,
       device_id: 'dev-sb-phone-99',
     };
+    const updateUserFieldsMock = jest.fn().mockResolvedValue(sbUser);
     const originalSupabase = (db as any).supabase;
     (db as any).supabase = {
       isConnected: true,
       findUserByIdentifier: jest.fn().mockResolvedValue(sbUser),
+      updateUserFields: updateUserFieldsMock,
       upsertUser: jest.fn().mockResolvedValue(sbUser),
     };
 
@@ -245,6 +247,14 @@ describe('AuthService (Node 1 DoD Verification)', () => {
       })) as any;
 
       expect(loginRes.access_token).toBeDefined();
+      expect(updateUserFieldsMock).toHaveBeenCalledWith(
+        sbUser.id,
+        expect.objectContaining({
+          device_id: 'dev-sb-phone-99',
+        }),
+      );
+      expect(updateUserFieldsMock.mock.calls[0][1]).not.toHaveProperty('last_login_at');
+      expect((db as any).supabase.upsertUser).not.toHaveBeenCalled();
       const registered = db.users.find((u) => u.id === 'usr-mr-supabase-99');
       expect(registered).toBeDefined();
 

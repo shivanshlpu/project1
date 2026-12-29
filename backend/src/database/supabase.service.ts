@@ -103,6 +103,30 @@ export class SupabaseService implements OnModuleInit {
     }
   }
 
+  async updateUserFields(userId: string, fields: Record<string, any>) {
+    if (!this.client || !this.isConnected || !userId) return null;
+    const cleanFields: Record<string, any> = {};
+    for (const [k, v] of Object.entries(fields || {})) {
+      if (v !== undefined) cleanFields[k] = v;
+    }
+    if (Object.keys(cleanFields).length === 0) return null;
+    try {
+      const { data, error } = await this.client
+        .from('users')
+        .update(cleanFields)
+        .eq('id', userId)
+        .select()
+        .maybeSingle();
+      if (error) {
+        throw error;
+      }
+      return data;
+    } catch (err: any) {
+      this.logger.warn(`Supabase updateUserFields failed for ${userId}: ${err?.message}`);
+      return null;
+    }
+  }
+
   async upsertUser(user: any) {
     if (!this.client || !this.isConnected) return null;
     try {
