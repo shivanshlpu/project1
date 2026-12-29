@@ -26,22 +26,22 @@ export interface AppVersionData {
 const defaultAppVersion: AppVersionData = {
   appName: 'AHTRI FFA',
   packageName: 'com.ahtri.ffa',
-  latestVersion: process.env.LATEST_APP_VERSION || '1.0.68',
-  latestVersionCode: parseInt(process.env.LATEST_VERSION_CODE || '69', 10),
-  minimumVersion: process.env.MIN_APP_VERSION || '1.0.68',
+  latestVersion: process.env.LATEST_APP_VERSION || '1.0.69',
+  latestVersionCode: parseInt(process.env.LATEST_VERSION_CODE || '70', 10),
+  minimumVersion: process.env.MIN_APP_VERSION || '1.0.69',
   downloadUrl:
     process.env.APP_APK_URL ||
-    'https://github.com/shivanshlpu/project1/releases/download/v1.0.68/ahtri-ffa-mobile.apk',
+    'https://github.com/shivanshlpu/project1/releases/download/v1.0.69/ahtri-ffa-mobile.apk',
   forceUpdate: process.env.FORCE_APP_UPDATE !== 'false',
   isActive: true,
-  releaseDate: '2026-12-26',
+  releaseDate: '2026-12-29',
   publishedAt: new Date().toISOString(),
   publishedBy: 'System Admin',
   releaseNotes: [
-    'Mandatory Update: Please install v1.0.68 to continue using AHTRI FFA Mobile',
-    'In-App Geotagged Camera & Google Maps Links for Attendance & Clinic Visits',
-    'Task Agenda Filters (Assigned vs Suspended) & automatic hiding of >4-day suspended tasks from MR app',
-    'Duplicate Morning/Closing Reminder Fix: Each FCM reminder now arrives once without repeating on app open',
+    'Mandatory Update: Please install v1.0.69 to continue using AHTRI FFA Mobile',
+    'Device Security Checks: Fake GPS, Developer Mode, USB Debugging & Root detection synced to Admin Dashboard',
+    'Camera Troubleshooting Diagnostics: Watchdog, clear error display, Try Back Camera & Phone Camera fallback',
+    'Full Notification Deduplication: Stopped repeating opening, closing, task, approval & update messages on FCM and app open',
   ],
 };
 
