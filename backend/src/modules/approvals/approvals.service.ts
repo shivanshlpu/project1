@@ -104,6 +104,7 @@ export class ApprovalsService {
       // Check if it's a direct leave request
       const leave = this.db.leaveRequests.find((l) => l.id === approvalId);
       if (leave) {
+        const prevLeaveStatus = (leave.status || 'PENDING').toUpperCase();
         leave.status = dto.status;
         leave.approved_by = approverUser?.id || 'admin';
         if (this.db.supabase?.isConnected) {
@@ -123,7 +124,13 @@ export class ApprovalsService {
           leave.mr_id,
           `Leave ${dto.status}`,
           `Your leave request (${leave.start_date} to ${leave.end_date}) was ${dto.status.toLowerCase()} by ${approverUser?.name || 'Admin'}.${dto.comment ? ' Note: ' + dto.comment : ''}`,
-          { type: 'LEAVE_DECISION', channelId: 'ahtri_approvals', leaveId: leave.id, status: dto.status },
+          {
+            type: 'LEAVE_DECISION',
+            channelId: 'ahtri_approvals',
+            leaveId: leave.id,
+            status: dto.status,
+            dedupeKey: `LEAVE_DECISION_${leave.id}_${prevLeaveStatus}_to_${dto.status}`,
+          },
         );
         return {
           message: `Leave decided: ${dto.status}`,
@@ -204,6 +211,7 @@ export class ApprovalsService {
       approvalId: approval.id,
       entityId: approval.entity_id,
       status: dto.status,
+      dedupeKey: `APPROVAL_DECISION_${approval.id}_${dto.status}`,
     });
 
     return {

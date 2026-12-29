@@ -59,6 +59,15 @@ export interface User {
   device_bound_at?: string;
   requires_device_otp_on_login?: boolean;
   logged_out?: boolean;
+  device_security_status?: 'VERIFIED' | 'WARNING' | 'CRITICAL';
+  device_security_flags?: string[];
+  device_developer_mode?: boolean;
+  device_adb_enabled?: boolean;
+  device_mock_gps?: boolean;
+  device_rooted?: boolean;
+  device_security_checked_at?: string;
+  device_last_camera_error?: string;
+  device_last_camera_error_at?: string;
   biometric_enabled: boolean;
   created_at: string;
   updated_at?: string;

@@ -53,6 +53,7 @@ import { UpdateModal } from './components/UpdateModal';
 import { ServerStatusPill } from './components/ServerStatusPill';
 import { ApiConfig } from './services/apiConfig';
 import { NotificationService } from './services/notificationService';
+import { DeviceSecurityService, DeviceSecurityReport } from './services/deviceSecurityService';
 import { HeadsUpNotificationBanner } from './components/HeadsUpNotificationBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import * as Notifications from 'expo-notifications';
@@ -155,9 +156,7 @@ export default function App() {
         );
         return null;
       });
-      seenTaskIdsRef.current.clear();
       seenNotifIdsRef.current.clear();
-      isFirstGlobalSyncRef.current = true;
       unregisterBackgroundSyncAsync().catch(() => {});
       AsyncStorage.removeItem(SESSION_KEY).catch(() => {});
       AsyncStorage.removeItem('@ahtri_cached_user_session').catch(() => {});
@@ -220,11 +219,63 @@ export default function App() {
   const [pendingDrafts, setPendingDrafts] = useState<number>(0);
   const [updateInfo, setUpdateInfo] = useState<AppVersionInfo | null>(null);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
+  const [isUpdateMandatory, setIsUpdateMandatory] = useState<boolean>(false);
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState<boolean>(false);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
   const [effectiveVersion, setEffectiveVersion] = useState<string>(CURRENT_APP_VERSION);
   const [isResyncing, setIsResyncing] = useState<boolean>(false);
-  const lastNotifiedVersionRef = React.useRef<string>('');
+  const [securityReport, setSecurityReport] = useState<DeviceSecurityReport | null>(null);
+  const [isCheckingSecurity, setIsCheckingSecurity] = useState<boolean>(false);
+  const isCheckingSecurityRef = React.useRef<boolean>(false);
+  const lastSecurityCheckMsRef = React.useRef<number>(0);
+  const activeSecurityUserIdRef = React.useRef<string | undefined>(undefined);
+  const securityCheckGenRef = React.useRef<number>(0);
+
+  const runSecurityIntegrityCheck = async (targetUserId?: string, force = false) => {
+    if (Platform.OS === 'web') return;
+    const isSameUser = activeSecurityUserIdRef.current === targetUserId;
+    if (isCheckingSecurityRef.current && (!force || isSameUser)) return;
+    const nowMs = Date.now();
+    if (!force && isSameUser && nowMs - lastSecurityCheckMsRef.current < 15000) return;
+    const gen = ++securityCheckGenRef.current;
+    activeSecurityUserIdRef.current = targetUserId;
+    isCheckingSecurityRef.current = true;
+    lastSecurityCheckMsRef.current = nowMs;
+    setIsCheckingSecurity(true);
+    try {
+      // Only request/check GPS when authenticated so Login screen never pops a cold-launch GPS dialog
+      const report = await DeviceSecurityService.inspectDevice({ checkGps: Boolean(targetUserId) });
+      if (gen !== securityCheckGenRef.current || activeSecurityUserIdRef.current !== targetUserId) {
+        return;
+      }
+      setSecurityReport(report);
+      if (targetUserId) {
+        await DeviceSecurityService.reportDeviceHealth(targetUserId, report);
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      if (gen === securityCheckGenRef.current) {
+        isCheckingSecurityRef.current = false;
+        setIsCheckingSecurity(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const uid = currentUser?.id;
+    if (activeSecurityUserIdRef.current !== uid) {
+      setSecurityReport(null);
+    }
+    runSecurityIntegrityCheck(uid, true);
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        runSecurityIntegrityCheck(uid, false);
+      }
+    });
+    return () => sub.remove();
+  }, [currentUser?.id]);
 
   
   useEffect(() => {
@@ -248,13 +299,11 @@ export default function App() {
           const isDismissed = await AppUpdateService.isVersionDismissed(res.info.latestVersion);
           if (!isDismissed || res.isMandatory) {
             setUpdateInfo(res.info);
+            setIsUpdateMandatory(Boolean(res.isMandatory || res.info.forceUpdate));
             setIsUpdateModalOpen(true);
           }
-          
-          if (lastNotifiedVersionRef.current !== res.info.latestVersion) {
-            lastNotifiedVersionRef.current = res.info.latestVersion;
-            NotificationService.notifyAppUpdateAvailable(res.info.latestVersion, res.info.downloadUrl);
-          }
+          // Update push notifications are dispatched once server-side via Firebase FCM;
+          // do not emit a duplicate local notification on every app open.
         }
       } catch {
         // Non-blocking silent catch
@@ -303,18 +352,9 @@ export default function App() {
         if (res.ok && isMounted) {
           const data = await res.json();
           if (Array.isArray(data)) {
+            // Leave decisions are pushed once server-side via Firebase FCM (and /notifications/my fallback);
+            // avoid firing duplicate local alerts when polling /leave/my.
             data.forEach((l: any) => {
-              const prevStatus = knownLeaveStatusesRef.current.get(l.id);
-              if (prevStatus === 'PENDING' && (l.status === 'APPROVED' || l.status === 'REJECTED')) {
-                NotificationService.notifyLeaveDecision({
-                  id: l.id,
-                  status: l.status,
-                  start_date: l.start_date,
-                  end_date: l.end_date,
-                  leave_type: l.leave_type || l.type,
-                  admin_comment: l.admin_comment,
-                });
-              }
               knownLeaveStatusesRef.current.set(l.id, l.status);
             });
           }
@@ -339,38 +379,20 @@ export default function App() {
   }, [currentUser]);
 
   
-  // ================= GLOBAL TASK & NOTIFICATION SYNC DAEMON =================
-  // Ensures the MR is immediately alerted in their notification bar whenever a task is assigned
-  // or a stock update reminder is sent, across all tabs and upon app wake.
-  const seenTaskIdsRef = React.useRef<Set<string>>(new Set());
+  // ================= GLOBAL SESSION & NOTIFICATION SYNC DAEMON =================
+  // Keeps session validity checked and acts as a non-duplicate fallback when FCM fails to send.
   const seenNotifIdsRef = React.useRef<Set<string>>(new Set());
+  const markIncomingPushSeenRef = React.useRef<(data: any) => void>(() => {});
   const isSyncingTasksRef = React.useRef<boolean>(false);
-  const isFirstGlobalSyncRef = React.useRef<boolean>(true);
 
   useEffect(() => {
-    seenTaskIdsRef.current.clear();
     seenNotifIdsRef.current.clear();
-    isFirstGlobalSyncRef.current = true;
     if (!currentUser?.id) return;
     const currentUserId = currentUser.id;
     let isMounted = true;
 
     // Register / refresh push token with backend
     NotificationService.registerForRemotePushNotifications(currentUserId).catch(() => {});
-
-    // Load existing seen task IDs from disk
-    const seenTasksLoaded = AsyncStorage.getItem(`@ahtri_seen_task_ids_${currentUserId}`)
-      .then((raw) => {
-        if (raw) {
-          try {
-            const arr = JSON.parse(raw);
-            if (Array.isArray(arr)) {
-              arr.forEach((id: string) => seenTaskIdsRef.current.add(id));
-            }
-          } catch {}
-        }
-      })
-      .catch(() => {});
 
     // Load existing seen notification IDs (and dedupeKeys) from disk BEFORE polling
     const seenNotifsLoaded = AsyncStorage.getItem(`@ahtri_seen_notif_ids_${currentUserId}`)
@@ -386,11 +408,21 @@ export default function App() {
       })
       .catch(() => {});
 
-    const persistSeenNotifKeys = () => {
-      AsyncStorage.setItem(
-        `@ahtri_seen_notif_ids_${currentUserId}`,
-        JSON.stringify(Array.from(seenNotifIdsRef.current).slice(-300))
-      ).catch(() => {});
+    const persistSeenNotifKeys = async () => {
+      try {
+        // Merge with latest disk entries so IDs written by backgroundNotificationTask are never clobbered
+        const raw = await AsyncStorage.getItem(`@ahtri_seen_notif_ids_${currentUserId}`).catch(() => null);
+        if (raw) {
+          try {
+            const arr = JSON.parse(raw);
+            if (Array.isArray(arr)) arr.forEach((id: string) => seenNotifIdsRef.current.add(id));
+          } catch {}
+        }
+        await AsyncStorage.setItem(
+          `@ahtri_seen_notif_ids_${currentUserId}`,
+          JSON.stringify(Array.from(seenNotifIdsRef.current).slice(-300))
+        );
+      } catch {}
     };
 
     const markIncomingPushSeen = (data: any) => {
@@ -410,9 +442,10 @@ export default function App() {
         changed = true;
       }
       if (changed) {
-        persistSeenNotifKeys();
+        persistSeenNotifKeys().catch(() => {});
       }
     };
+    markIncomingPushSeenRef.current = markIncomingPushSeen;
 
     // Record pushes delivered directly by Firebase FCM so polling never re-fires them as duplicates
     const receivedPushSub = Notifications.addNotificationReceivedListener((notification) => {
@@ -423,9 +456,9 @@ export default function App() {
       if (isSyncingTasksRef.current || !isMounted || AppState.currentState !== 'active') return;
       isSyncingTasksRef.current = true;
       try {
-        await Promise.all([seenTasksLoaded, seenNotifsLoaded]);
+        await seenNotifsLoaded;
         if (!isMounted || AppState.currentState !== 'active') return;
-        // A. Sync tasks assigned to this MR
+        // A. Check session validity
         const tasksRes = await ApiConfig.authorizedFetch(`/tasks?mr_id=${encodeURIComponent(currentUserId)}`, { method: 'GET' }, {
           overrideUserId: currentUserId,
         });
@@ -433,43 +466,9 @@ export default function App() {
           performLogout();
           return;
         }
-        if (tasksRes.ok && isMounted) {
-          const tasksData = await tasksRes.json();
-          if (Array.isArray(tasksData)) {
-            if (isFirstGlobalSyncRef.current) {
-              // On first sync on app start: register all existing tasks as already seen so app boot never triggers spam
-              tasksData.forEach((t: any) => seenTaskIdsRef.current.add(t.id));
-              isFirstGlobalSyncRef.current = false;
-            } else {
-              // Subsequent sync intervals: alert MR ONLY for newly arrived tasks
-              for (const t of tasksData) {
-                const isAssignedToMe = t.assigned_mr_id === currentUserId;
-                const isPending = t.status !== 'COMPLETED' && t.status !== 'CANCELLED' && t.status !== 'SUSPENDED';
 
-                if (isAssignedToMe && isPending) {
-                  if (!seenTaskIdsRef.current.has(t.id)) {
-                    seenTaskIdsRef.current.add(t.id);
-                    NotificationService.notifyTaskAssigned({
-                      id: t.id,
-                      title: t.title,
-                      location_name: t.location_name,
-                      address: t.address,
-                      time: t.time,
-                      priority: t.priority,
-                    });
-                  }
-                }
-              }
-            }
-
-            await AsyncStorage.setItem(
-              `@ahtri_seen_task_ids_${currentUserId}`,
-              JSON.stringify(Array.from(seenTaskIdsRef.current))
-            ).catch(() => {});
-          }
-        }
-
-        // B. Sync server push notifications — NEVER duplicate alerts already sent via Firebase FCM
+        // B. Sync server notifications — NEVER duplicate alerts already sent via Firebase FCM,
+        // never mark in-flight fcm_dispatching alerts read early, and never replay stale (>10m) alerts.
         const notifsRes = await ApiConfig.authorizedFetch('/notifications/my?unread=true', { method: 'GET' }, {
           overrideUserId: currentUserId,
         });
@@ -477,29 +476,42 @@ export default function App() {
           const notifsData = await notifsRes.json();
           if (Array.isArray(notifsData)) {
             const nowMs = Date.now();
+            const MAX_FALLBACK_AGE_MS = 10 * 60 * 1000;
+            let seenChanged = false;
             for (const notif of notifsData) {
+              if (!notif?.id) continue;
               const dedupeKey = notif.data_json?.dedupeKey || notif.data_json?.scheduleKey || '';
               const seenById = seenNotifIdsRef.current.has(notif.id);
               const seenByKey = Boolean(dedupeKey && seenNotifIdsRef.current.has(`key:${dedupeKey}`));
+              const isFcmInFlight =
+                notif.data_json?.fcm_dispatching === true && notif.data_json?.fcm_sent !== true;
+              if (isFcmInFlight) {
+                // FCM send is still in flight; leave unread & unseen so next poll handles settled state.
+                continue;
+              }
               const alreadySentViaFcm = notif.data_json?.fcm_sent === true;
               const createdMs = notif.created_at ? Date.parse(notif.created_at) : Number.NaN;
-              const isOldStockReminder =
-                notif.type === 'STOCK_REMINDER' &&
-                Number.isFinite(createdMs) &&
-                nowMs - createdMs > 10 * 60 * 1000;
+              const isStale = Number.isFinite(createdMs) && nowMs - createdMs > MAX_FALLBACK_AGE_MS;
 
               if (!seenById && !seenByKey) {
                 seenNotifIdsRef.current.add(notif.id);
                 if (dedupeKey) {
                   seenNotifIdsRef.current.add(`key:${dedupeKey}`);
                 }
+                seenChanged = true;
 
-                // Only trigger a local fallback notification when FCM did NOT already deliver it
-                // and it is not a stale STOCK_REMINDER from earlier in the day
-                if (!alreadySentViaFcm && !isOldStockReminder) {
+                // Only trigger a local fallback notification when FCM did NOT already send it
+                // and the notification is genuinely recent (<= 10 min).
+                if (!alreadySentViaFcm && !isStale) {
                   const channelId =
                     notif.data_json?.channelId ||
-                    (notif.type === 'STOCK_REMINDER' ? 'ahtri_stock' : 'ahtri_tasks');
+                    (notif.type === 'STOCK_REMINDER' || notif.type === 'STOCKAGE_PERMISSION_GRANTED'
+                      ? 'ahtri_stock'
+                      : notif.type === 'APP_UPDATE'
+                      ? 'ahtri_updates'
+                      : notif.type === 'LEAVE_DECISION' || notif.type === 'APPROVAL_DECISION'
+                      ? 'ahtri_approvals'
+                      : 'ahtri_tasks');
 
                   NotificationService.sendSystemNotification(notif.title, notif.body, channelId, {
                     ...notif.data_json,
@@ -514,7 +526,9 @@ export default function App() {
                 }, { overrideUserId: currentUserId }).catch(() => {});
               }
             }
-            persistSeenNotifKeys();
+            if (seenChanged) {
+              await persistSeenNotifKeys();
+            }
           }
         }
       } catch {
@@ -539,6 +553,7 @@ export default function App() {
 
     return () => {
       isMounted = false;
+      markIncomingPushSeenRef.current = () => {};
       clearTimeout(initialTimer);
       clearInterval(interval);
       subscription.remove();
@@ -547,32 +562,39 @@ export default function App() {
   }, [currentUser?.id]);
 
   useEffect(() => {
-    // Handle notification tap from completely closed/cold app state
-    Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (response) {
-        const data = response?.notification?.request?.content?.data;
-        if (data?.taskId || data?.type === 'TASK_ASSIGNED' || data?.type === 'NEW_TASK' || data?.type === 'TASK') {
-          setCurrentTab('tasks');
-        } else if (data?.type === 'STOCK_REMINDER' || data?.type === 'STOCK') {
-          setCurrentTab('profile');
-          setMoreSubScreen('stocklist');
-        } else if (data?.type === 'APP_UPDATE') {
+    const openUpdateFromNotification = async () => {
+      try {
+        const res = await AppUpdateService.checkForUpdates();
+        if (res.currentVersion) {
+          setEffectiveVersion(res.currentVersion);
+        }
+        if (res.hasUpdate && res.info) {
+          setUpdateInfo(res.info);
+          setIsUpdateMandatory(Boolean(res.isMandatory || res.info.forceUpdate));
           setIsUpdateModalOpen(true);
         }
-      }
-    }).catch(() => {});
+      } catch {}
+    };
 
-    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+    const handleNotificationResponse = (response: any) => {
       const data = response?.notification?.request?.content?.data;
+      markIncomingPushSeenRef.current(data);
       if (data?.taskId || data?.type === 'TASK_ASSIGNED' || data?.type === 'NEW_TASK' || data?.type === 'TASK') {
         setCurrentTab('tasks');
       } else if (data?.type === 'STOCK_REMINDER' || data?.type === 'STOCK') {
         setCurrentTab('profile');
         setMoreSubScreen('stocklist');
       } else if (data?.type === 'APP_UPDATE') {
-        setIsUpdateModalOpen(true);
+        openUpdateFromNotification();
       }
-    });
+    };
+
+    // Handle notification tap from completely closed/cold app state
+    Notifications.getLastNotificationResponseAsync().then((response) => {
+      if (response) handleNotificationResponse(response);
+    }).catch(() => {});
+
+    const sub = Notifications.addNotificationResponseReceivedListener(handleNotificationResponse);
 
     return () => {
       sub.remove();
@@ -588,8 +610,10 @@ export default function App() {
       }
       if (res.hasUpdate && res.info) {
         setUpdateInfo(res.info);
+        setIsUpdateMandatory(Boolean(res.isMandatory || res.info.forceUpdate));
         setIsUpdateModalOpen(true);
       } else {
+        setIsUpdateMandatory(false);
         Alert.alert(
           'App is Up to Date',
           `AHTRI FFA Mobile v${res.currentVersion || effectiveVersion} is the latest version available.`
@@ -722,9 +746,7 @@ export default function App() {
       : null;
 
     setCurrentUser(null);
-    seenTaskIdsRef.current.clear();
     seenNotifIdsRef.current.clear();
-    isFirstGlobalSyncRef.current = true;
     unregisterBackgroundSyncAsync().catch(() => {});
 
     try {
@@ -1193,13 +1215,84 @@ export default function App() {
           <UpdateModal
             isOpen={isUpdateModalOpen}
             onClose={() => {
+              if (isUpdateMandatory || updateInfo?.forceUpdate) {
+                return;
+              }
               setIsUpdateModalOpen(false);
               AppUpdateService.getEffectiveCurrentVersion().then((v) => setEffectiveVersion(v));
             }}
             updateInfo={updateInfo}
             currentVersion={effectiveVersion}
-            isMandatory={updateInfo?.forceUpdate}
+            isMandatory={isUpdateMandatory || Boolean(updateInfo?.forceUpdate)}
           />
+
+          {/* Anti-Spoof / Developer Mode / Root Security Warning Modal */}
+          {Platform.OS !== 'web' &&
+            !isUpdateModalOpen &&
+            securityReport &&
+            securityReport.flags.some(
+              (f) => f === 'FAKE_GPS' || f === 'DEVELOPER_MODE' || f === 'ROOTED_DEVICE' || f === 'USB_DEBUGGING',
+            ) && (
+              <Modal visible={true} transparent={false} animationType="fade" onRequestClose={() => {}}>
+                <View style={[styles.logoutModalOverlay, { backgroundColor: '#0F172A' }]}>
+                  <View style={styles.logoutModalCard}>
+                    <View style={[styles.logoutModalIconCircle, { backgroundColor: '#FEE2E2' }]}>
+                      <Text style={{ fontSize: 26 }}>🛡️</Text>
+                    </View>
+                    <Text style={[styles.logoutModalTitle, { color: '#991B1B' }]}>
+                      Security Check Failed
+                    </Text>
+                    <Text style={styles.logoutModalMessage}>
+                      Please disable the following settings to use AHTRI FFA safely:
+                    </Text>
+                    <View style={{ width: '100%', backgroundColor: '#FEF2F2', borderRadius: 10, padding: 12, marginVertical: 10, borderWidth: 1, borderColor: '#FCA5A5', gap: 6 }}>
+                      {securityReport.is_mocked_gps && (
+                        <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#991B1B' }}>
+                          • Fake / Mock GPS app detected — turn off mock location apps.
+                        </Text>
+                      )}
+                      {securityReport.developer_mode && (
+                        <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#991B1B' }}>
+                          • Developer Options is ON — turn off Developer Mode in Settings.
+                        </Text>
+                      )}
+                      {securityReport.adb_enabled && (
+                        <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#991B1B' }}>
+                          • USB Debugging (ADB) is ON — disable it in Developer Options.
+                        </Text>
+                      )}
+                      {securityReport.is_rooted && (
+                        <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#991B1B' }}>
+                          • Rooted / modified device detected — contact Admin.
+                        </Text>
+                      )}
+                    </View>
+                    <Text style={styles.logoutModalSubtext}>
+                      This security alert has been logged to the Admin Dashboard. Your data is completely safe.
+                    </Text>
+                    <View style={styles.logoutModalBtnRow}>
+                      <TouchableOpacity
+                        style={[styles.logoutModalCancelBtn, { backgroundColor: '#1E293B' }]}
+                        onPress={() => DeviceSecurityService.openDeveloperSettings()}
+                      >
+                        <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
+                          Open Settings
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.logoutModalCancelBtn, { backgroundColor: '#0F8B5A' }]}
+                        onPress={() => runSecurityIntegrityCheck(currentUser?.id, true)}
+                        disabled={isCheckingSecurity}
+                      >
+                        <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
+                          {isCheckingSecurity ? 'Checking...' : 'Re-Check'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </View>
+              </Modal>
+            )}
 
           {/* Universal In-App Logout Confirmation Modal */}
           <Modal

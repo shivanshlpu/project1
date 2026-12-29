@@ -443,7 +443,9 @@ export class LocationsService implements OnModuleInit {
         channelId: 'ahtri_tasks',
       };
       if (this.notificationsService) {
-        this.notificationsService.broadcastToRoles(['SUPER_ADMIN', 'ADMIN'], locTitle, locBody, locData).catch(() => {});
+        this.notificationsService
+          .broadcastToRoles(['SUPER_ADMIN', 'ADMIN'], locTitle, locBody, locData, `NEW_LOCATION_${newLocation.id}`)
+          .catch(() => {});
       } else {
         this.db.notifications.unshift({
           id: uuidv4(),

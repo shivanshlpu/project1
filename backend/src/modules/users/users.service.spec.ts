@@ -75,4 +75,43 @@ describe('Users & Territories (Node 3 DoD Verification)', () => {
     expect(dbRecord?.status).toBe('INACTIVE');
     expect(dbRecord?.deleted_at).toBeDefined();
   });
+
+  it('reports, derives, persists, and clears device security and camera errors cleanly', async () => {
+    const user = await usersService.createUser({
+      name: 'Aman Security Test',
+      phone: '9123456789',
+      email: 'aman.sec@ahtri.com',
+      password: 'Password@123',
+      role: 'MR',
+    });
+
+    // Spoofed flags without matching booleans must be ignored
+    const res1 = await usersService.reportDeviceHealth(user.id, {
+      developer_mode: true,
+      is_mocked_gps: false,
+      flags: ['FAKE_GPS', 'DEVELOPER_MODE'],
+      device_model: 'Redmi Note 12',
+    });
+    expect(res1.device_security_status).toBe('WARNING');
+    expect(res1.device_security_flags).toEqual(['DEVELOPER_MODE']);
+
+    await usersService.reportDeviceHealth(user.id, {
+      camera_error: '[CAMERA_START_TIMEOUT] did not start in 7s',
+    });
+    const afterCamErr = await usersService.getUserById(user.id);
+    expect(afterCamErr.device_security_flags).toContain('CAMERA_ERROR');
+    expect(afterCamErr.device_last_camera_error).toContain('CAMERA_START_TIMEOUT');
+
+    // Clear camera error once camera recovers
+    await usersService.reportDeviceHealth(user.id, { clear_camera_error: true });
+    const afterClear = await usersService.getUserById(user.id);
+    expect(afterClear.device_last_camera_error).toBeUndefined();
+    expect(afterClear.device_security_flags).not.toContain('CAMERA_ERROR');
+
+    // Device reset clears old device-specific security flags too
+    await usersService.resetDeviceBinding(user.id, { id: 'usr-admin-01', role: 'SUPER_ADMIN' });
+    const afterReset = await usersService.getUserById(user.id);
+    expect(afterReset.device_security_flags).toEqual([]);
+    expect(afterReset.device_developer_mode).toBe(false);
+  });
 });

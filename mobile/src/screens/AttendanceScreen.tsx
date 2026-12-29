@@ -1117,6 +1117,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
         initialFacing="front"
         title="Attendance Live Selfie"
         subtitle="Wear formal attire with ID card visible on chest"
+        userId={userId}
         userName={currentUser?.name}
         targetWidth={480}
         requireGps={true}

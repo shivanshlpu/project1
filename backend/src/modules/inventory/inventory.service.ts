@@ -1606,7 +1606,12 @@ export class InventoryService {
         mr.id,
         '📦 Stockage Upload Permission Granted',
         `Admin granted permission for monthly Stockage upload for ${monthStr}. You may now submit your monthly stock.`,
-        { permissionId: perm.id, month: monthStr, type: 'STOCKAGE_PERMISSION_GRANTED' },
+        {
+          permissionId: perm.id,
+          month: monthStr,
+          type: 'STOCKAGE_PERMISSION_GRANTED',
+          dedupeKey: `STOCKAGE_PERM_${perm.id}`,
+        },
       );
     }
 
@@ -1970,7 +1975,12 @@ export class InventoryService {
         request.mr_id,
         '❌ Stockage Submission Rejected',
         `Your Stockage submission for ${request.month} was rejected by Admin. Reason: ${request.admin_comment}`,
-        { submissionId: request.id, status: 'REJECTED', type: 'STOCKAGE_REJECTED' },
+        {
+          submissionId: request.id,
+          status: 'REJECTED',
+          type: 'STOCKAGE_REJECTED',
+          dedupeKey: `STOCKAGE_DEC_${request.id}_REJECTED`,
+        },
       );
 
       return {
@@ -2102,7 +2112,12 @@ export class InventoryService {
       request.mr_id,
       '✅ Stockage Upload Approved & Applied!',
       `Your monthly Stockage submission for ${request.month} has been approved by ${adminUser.name} and successfully added to official stock.`,
-      { submissionId: request.id, status: 'APPLIED', type: 'STOCKAGE_APPLIED' },
+      {
+        submissionId: request.id,
+        status: 'APPLIED',
+        type: 'STOCKAGE_APPLIED',
+        dedupeKey: `STOCKAGE_DEC_${request.id}_APPLIED`,
+      },
     );
 
     return {

@@ -18,6 +18,7 @@ import {
   AssignManagerDto,
   AssignTerritoryDto,
   UserFilterDto,
+  ReportDeviceHealthDto,
 } from './dto/users.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../../common/roles.guard';
@@ -42,6 +43,14 @@ export class UsersController {
     @CurrentUser() currentUser: any,
   ) {
     return this.usersService.createUser(dto, currentUser);
+  }
+
+  @Post('device-health')
+  async reportDeviceHealth(
+    @Body() dto: ReportDeviceHealthDto,
+    @CurrentUser() currentUser: any,
+  ) {
+    return this.usersService.reportDeviceHealth(currentUser.id, dto);
   }
 
   @Get(':id')

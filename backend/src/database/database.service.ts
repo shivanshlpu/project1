@@ -72,7 +72,10 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   private hasFcmTokensTable = true;
   private hasRefreshTokensTable = true;
   private hasNotificationsTable = true;
+  private hasDeviceSecurityColumns = true;
   private hasUsersLoggedOutCol = true; 
+  public initialSupabaseSyncComplete = false;
+  public notificationsSyncedFromSupabase = false;
 
   public tasks: Task[] = [];
   public orders: Order[] = [];
@@ -230,6 +233,15 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
           device_id: u.device_id,
           device_model: u.device_model,
           device_bound_at: u.device_bound_at,
+          device_security_status: u.device_security_status,
+          device_security_flags: u.device_security_flags,
+          device_developer_mode: u.device_developer_mode,
+          device_adb_enabled: u.device_adb_enabled,
+          device_mock_gps: u.device_mock_gps,
+          device_rooted: u.device_rooted,
+          device_security_checked_at: u.device_security_checked_at,
+          device_last_camera_error: u.device_last_camera_error,
+          device_last_camera_error_at: u.device_last_camera_error_at,
           logged_out: u.logged_out,
           requires_device_otp_on_login: u.requires_device_otp_on_login,
           created_at: u.created_at,
@@ -246,6 +258,15 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
           device_id: u.device_id,
           device_model: u.device_model,
           device_bound_at: u.device_bound_at,
+          device_security_status: u.device_security_status,
+          device_security_flags: u.device_security_flags,
+          device_developer_mode: u.device_developer_mode,
+          device_adb_enabled: u.device_adb_enabled,
+          device_mock_gps: u.device_mock_gps,
+          device_rooted: u.device_rooted,
+          device_security_checked_at: u.device_security_checked_at,
+          device_last_camera_error: u.device_last_camera_error,
+          device_last_camera_error_at: u.device_last_camera_error_at,
           logged_out: u.logged_out,
           requires_device_otp_on_login: u.requires_device_otp_on_login,
         })),
@@ -871,6 +892,15 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
               user.device_id = state.device_id || undefined;
               user.device_model = state.device_model || undefined;
               user.device_bound_at = state.device_bound_at || undefined;
+              if (state.device_security_status !== undefined) user.device_security_status = state.device_security_status || undefined;
+              if (Array.isArray(state.device_security_flags)) user.device_security_flags = state.device_security_flags;
+              if (state.device_developer_mode !== undefined) user.device_developer_mode = Boolean(state.device_developer_mode);
+              if (state.device_adb_enabled !== undefined) user.device_adb_enabled = Boolean(state.device_adb_enabled);
+              if (state.device_mock_gps !== undefined) user.device_mock_gps = Boolean(state.device_mock_gps);
+              if (state.device_rooted !== undefined) user.device_rooted = Boolean(state.device_rooted);
+              if (state.device_security_checked_at !== undefined) user.device_security_checked_at = state.device_security_checked_at || undefined;
+              if (state.device_last_camera_error !== undefined) user.device_last_camera_error = state.device_last_camera_error || undefined;
+              if (state.device_last_camera_error_at !== undefined) user.device_last_camera_error_at = state.device_last_camera_error_at || undefined;
               if (state.logged_out !== undefined) user.logged_out = state.logged_out;
               if (state.requires_device_otp_on_login !== undefined) user.requires_device_otp_on_login = state.requires_device_otp_on_login;
             }
@@ -1159,6 +1189,15 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
                     device_id: ru.device_id !== undefined ? (ru.device_id || undefined) : this.users[idx].device_id,
                     device_model: ru.device_model !== undefined ? (ru.device_model || undefined) : this.users[idx].device_model,
                     device_bound_at: ru.device_bound_at !== undefined ? (ru.device_bound_at || undefined) : this.users[idx].device_bound_at,
+                    device_security_status: ru.device_security_status !== undefined ? (ru.device_security_status || undefined) : this.users[idx].device_security_status,
+                    device_security_flags: Array.isArray(ru.device_security_flags) ? ru.device_security_flags : this.users[idx].device_security_flags,
+                    device_developer_mode: ru.device_developer_mode !== undefined ? Boolean(ru.device_developer_mode) : this.users[idx].device_developer_mode,
+                    device_adb_enabled: ru.device_adb_enabled !== undefined ? Boolean(ru.device_adb_enabled) : this.users[idx].device_adb_enabled,
+                    device_mock_gps: ru.device_mock_gps !== undefined ? Boolean(ru.device_mock_gps) : this.users[idx].device_mock_gps,
+                    device_rooted: ru.device_rooted !== undefined ? Boolean(ru.device_rooted) : this.users[idx].device_rooted,
+                    device_security_checked_at: ru.device_security_checked_at !== undefined ? (ru.device_security_checked_at || undefined) : this.users[idx].device_security_checked_at,
+                    device_last_camera_error: ru.device_last_camera_error !== undefined ? (ru.device_last_camera_error || undefined) : this.users[idx].device_last_camera_error,
+                    device_last_camera_error_at: ru.device_last_camera_error_at !== undefined ? (ru.device_last_camera_error_at || undefined) : this.users[idx].device_last_camera_error_at,
                     zone_id: resolvedHqCode || ru.zone_id || this.users[idx].zone_id,
                     region_id: resolvedHqName || ru.region_id || this.users[idx].region_id,
                     area_id: resolvedHqId || ru.area_id || this.users[idx].area_id,
@@ -2420,6 +2459,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         console.warn('[DatabaseService] Supabase onModuleInit notice:', err?.message);
       }
     }
+    this.initialSupabaseSyncComplete = true;
   }
 
     // Purge any legacy dummy records loaded from old disk stores in non-test mode
@@ -4519,28 +4559,34 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         .order('created_at', { ascending: false })
         .limit(500);
       if (nErr) {
-        if (this.isMissingSchemaError(nErr)) this.hasNotificationsTable = false;
-      } else if (Array.isArray(remoteNotifs) && remoteNotifs.length > 0) {
-        const byId = new Map(this.notifications.map((n) => [n.id, n]));
-        for (const rn of remoteNotifs) {
-          if (!rn?.id) continue;
-          const existing = byId.get(rn.id);
-          byId.set(rn.id, {
-            ...(existing || {}),
-            id: rn.id,
-            user_id: rn.user_id,
-            type: rn.type || 'GENERAL',
-            title: rn.title,
-            body: rn.body,
-            data_json: rn.data_json || {},
-            read_at: rn.read_at || existing?.read_at,
-            created_at: rn.created_at || existing?.created_at || new Date().toISOString(),
-          });
+        if (this.isMissingSchemaError(nErr)) {
+          this.hasNotificationsTable = false;
+          this.notificationsSyncedFromSupabase = true;
         }
-        this.notifications = Array.from(byId.values())
-          .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
-          .slice(0, 500);
-        console.log(`[DatabaseService] Synced ${remoteNotifs.length} notifications from Supabase.`);
+      } else {
+        this.notificationsSyncedFromSupabase = true;
+        if (Array.isArray(remoteNotifs) && remoteNotifs.length > 0) {
+          const byId = new Map(this.notifications.map((n) => [n.id, n]));
+          for (const rn of remoteNotifs) {
+            if (!rn?.id) continue;
+            const existing = byId.get(rn.id);
+            byId.set(rn.id, {
+              ...(existing || {}),
+              id: rn.id,
+              user_id: rn.user_id,
+              type: rn.type || 'GENERAL',
+              title: rn.title,
+              body: rn.body,
+              data_json: rn.data_json || {},
+              read_at: rn.read_at || existing?.read_at,
+              created_at: rn.created_at || existing?.created_at || new Date().toISOString(),
+            });
+          }
+          this.notifications = Array.from(byId.values())
+            .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
+            .slice(0, 500);
+          console.log(`[DatabaseService] Synced ${remoteNotifs.length} notifications from Supabase.`);
+        }
       }
     } catch {}
   }
@@ -4644,27 +4690,95 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     } catch {}
   }
 
-  public async hasNotificationWithDedupeKey(userId: string, dedupeKey: string): Promise<boolean> {
+  public async checkNotificationDedupeKey(
+    userId: string,
+    dedupeKey: string,
+  ): Promise<{ found: boolean; error: boolean }> {
     if (!this.supabase?.isConnected || !this.hasNotificationsTable || !userId || !dedupeKey) {
-      return false;
+      return { found: false, error: false };
+    }
+    const cleanKey = String(dedupeKey).trim();
+    if (!cleanKey || cleanKey.length > 160 || !/^[A-Za-z0-9_.:-]+$/.test(cleanKey)) {
+      return { found: false, error: true };
     }
     const client = this.supabase.getClient();
-    if (!client) return false;
+    if (!client) return { found: false, error: false };
     try {
-      const { data, error } = await client
-        .from('notifications')
-        .select('id')
-        .eq('user_id', userId)
-        .or(`data_json->>dedupeKey.eq.${dedupeKey},data_json->>scheduleKey.eq.${dedupeKey}`)
-        .limit(1);
-      if (error) {
-        if (this.isMissingSchemaError(error)) this.hasNotificationsTable = false;
-        return false;
+      // Use parameterized .eq() filters instead of .or() string interpolation to prevent PostgREST filter injection
+      const [byDedupe, bySchedule] = await Promise.all([
+        client
+          .from('notifications')
+          .select('id')
+          .eq('user_id', userId)
+          .eq('data_json->>dedupeKey', cleanKey)
+          .limit(1),
+        client
+          .from('notifications')
+          .select('id')
+          .eq('user_id', userId)
+          .eq('data_json->>scheduleKey', cleanKey)
+          .limit(1),
+      ]);
+      const err = byDedupe.error || bySchedule.error;
+      if (err) {
+        if (this.isMissingSchemaError(err)) {
+          this.hasNotificationsTable = false;
+          return { found: false, error: false };
+        }
+        return { found: false, error: true };
       }
-      return Array.isArray(data) && data.length > 0;
+      const found =
+        (Array.isArray(byDedupe.data) && byDedupe.data.length > 0) ||
+        (Array.isArray(bySchedule.data) && bySchedule.data.length > 0);
+      return { found, error: false };
     } catch {
-      return false;
+      return { found: false, error: true };
     }
+  }
+
+  public async hasNotificationWithDedupeKey(userId: string, dedupeKey: string): Promise<boolean> {
+    const res = await this.checkNotificationDedupeKey(userId, dedupeKey);
+    return res.found;
+  }
+
+  public async persistUserDeviceModel(userId: string, deviceModel: string): Promise<void> {
+    if (!this.supabase?.isConnected || !userId || !deviceModel) return;
+    const client = this.supabase.getClient();
+    if (!client) return;
+    try {
+      await client.from('users').update({ device_model: deviceModel }).eq('id', userId);
+    } catch {}
+  }
+
+  public async persistUserDeviceSecurity(
+    userId: string,
+    payload: {
+      device_security_status?: 'VERIFIED' | 'WARNING' | 'CRITICAL' | null;
+      device_security_flags?: string[];
+      device_developer_mode?: boolean;
+      device_adb_enabled?: boolean;
+      device_mock_gps?: boolean;
+      device_rooted?: boolean;
+      device_security_checked_at?: string | null;
+      device_last_camera_error?: string | null;
+      device_last_camera_error_at?: string | null;
+      device_model?: string;
+    },
+  ): Promise<void> {
+    if (!this.supabase?.isConnected || !this.hasDeviceSecurityColumns) return;
+    const client = this.supabase.getClient();
+    if (!client) return;
+    try {
+      const updateData: Record<string, any> = {};
+      for (const [k, v] of Object.entries(payload)) {
+        if (v !== undefined) updateData[k] = v;
+      }
+      if (Object.keys(updateData).length === 0) return;
+      const { error } = await client.from('users').update(updateData).eq('id', userId);
+      if (error && this.isMissingSchemaError(error)) {
+        this.hasDeviceSecurityColumns = false;
+      }
+    } catch {}
   }
 
   public async markNotificationReadInSupabase(userId: string, readAt: string, notifId?: string): Promise<void> {

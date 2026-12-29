@@ -193,9 +193,11 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                 Note: If prompted, allow "Install unknown apps" for AHTRI FFA to proceed.
               </Text>
 
-              <TouchableOpacity style={styles.doneBtn} onPress={handleDismiss}>
-                <Text style={styles.doneBtnText}>Close</Text>
-              </TouchableOpacity>
+              {!isMandatory && (
+                <TouchableOpacity style={styles.doneBtn} onPress={handleDismiss}>
+                  <Text style={styles.doneBtnText}>Close</Text>
+                </TouchableOpacity>
+              )}
             </View>
           ) : (
             <>

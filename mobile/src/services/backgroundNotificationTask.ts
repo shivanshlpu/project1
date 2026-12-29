@@ -1,10 +1,12 @@
 import * as TaskManager from 'expo-task-manager';
 import * as BackgroundFetch from 'expo-background-fetch';
 import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ApiConfig } from './apiConfig';
 
 export const BACKGROUND_SYNC_TASK_NAME = 'AHTRI_BACKGROUND_SYNC_TASK';
+const MAX_FALLBACK_NOTIFICATION_AGE_MS = 10 * 60 * 1000;
 
 // Define the background task at the module level (required by expo-task-manager)
 TaskManager.defineTask(BACKGROUND_SYNC_TASK_NAME, async () => {
@@ -15,7 +17,6 @@ TaskManager.defineTask(BACKGROUND_SYNC_TASK_NAME, async () => {
       return BackgroundFetch.BackgroundFetchResult.NoData;
     }
 
-    const baseUrl = await ApiConfig.getBaseUrl();
     const headers = await ApiConfig.getAuthHeaders();
     const authHeader = (headers as Record<string, string>)?.Authorization || (headers as Record<string, string>)?.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -24,7 +25,8 @@ TaskManager.defineTask(BACKGROUND_SYNC_TASK_NAME, async () => {
 
     let foundNewData = false;
 
-    // 1. Check for unread server notifications (Stockage permissions, leave decisions, stock reminders)
+    // Fallback sync for unread server notifications that were NOT already delivered by Firebase FCM.
+    // Never duplicate FCM pushes, never re-fire seen dedupeKeys, and never pop stale (>10m) alerts.
     try {
       const notifsRes = await ApiConfig.authorizedFetch('/notifications/my?unread=true', { method: 'GET' }, {
         overrideUserId: userId,
@@ -33,105 +35,91 @@ TaskManager.defineTask(BACKGROUND_SYNC_TASK_NAME, async () => {
         const notifs = await notifsRes.json();
         if (Array.isArray(notifs) && notifs.length > 0) {
           const rawSeen = await AsyncStorage.getItem(`@ahtri_seen_notif_ids_${userId}`);
-          const seenIds = new Set(rawSeen ? JSON.parse(rawSeen) : []);
+          let parsedSeen: string[] = [];
+          try {
+            const arr = rawSeen ? JSON.parse(rawSeen) : [];
+            if (Array.isArray(arr)) parsedSeen = arr;
+          } catch {}
+          const seenIds = new Set<string>(parsedSeen);
+          const nowMs = Date.now();
+          let seenChanged = false;
 
           for (const notif of notifs) {
-            if (!seenIds.has(notif.id)) {
+            if (!notif?.id) continue;
+            const dedupeKey = notif.data_json?.dedupeKey || notif.data_json?.scheduleKey || '';
+            const seenById = seenIds.has(notif.id);
+            const seenByKey = Boolean(dedupeKey && seenIds.has(`key:${dedupeKey}`));
+            const isFcmInFlight =
+              notif.data_json?.fcm_dispatching === true && notif.data_json?.fcm_sent !== true;
+            if (isFcmInFlight) {
+              // FCM send is still in flight; leave unread & unseen so the next poll handles settled state.
+              continue;
+            }
+            const alreadySentViaFcm = notif.data_json?.fcm_sent === true;
+            const createdMs = notif.created_at ? Date.parse(notif.created_at) : Number.NaN;
+            const isStale = Number.isFinite(createdMs) && nowMs - createdMs > MAX_FALLBACK_NOTIFICATION_AGE_MS;
+
+            if (!seenById && !seenByKey) {
               seenIds.add(notif.id);
-              foundNewData = true;
+              if (dedupeKey) {
+                seenIds.add(`key:${dedupeKey}`);
+              }
+              seenChanged = true;
 
-              const channelId =
-                notif.data_json?.channelId ||
-                (notif.type === 'STOCK_REMINDER'
-                  ? 'ahtri_stock'
-                  : notif.type === 'STOCKAGE_PERMISSION_GRANTED'
-                  ? 'ahtri_stock'
-                  : notif.type === 'APP_UPDATE'
-                  ? 'ahtri_updates'
-                  : notif.type === 'LEAVE_DECISION'
-                  ? 'ahtri_approvals'
-                  : 'ahtri_tasks');
+              if (!alreadySentViaFcm && !isStale) {
+                foundNewData = true;
+                const channelId =
+                  notif.data_json?.channelId ||
+                  (notif.type === 'STOCK_REMINDER' || notif.type === 'STOCKAGE_PERMISSION_GRANTED'
+                    ? 'ahtri_stock'
+                    : notif.type === 'APP_UPDATE'
+                    ? 'ahtri_updates'
+                    : notif.type === 'LEAVE_DECISION' || notif.type === 'APPROVAL_DECISION'
+                    ? 'ahtri_approvals'
+                    : 'ahtri_tasks');
 
-              await Notifications.scheduleNotificationAsync({
-                content: {
-                  title: notif.title || 'AHTRI Notification',
-                  body: notif.body || '',
-                  sound: 'default',
-                  priority: Notifications.AndroidNotificationPriority.MAX,
-                  data: {
-                    ...(notif.data_json || {}),
-                    notificationId: notif.id,
-                    channelId,
+                await Notifications.scheduleNotificationAsync({
+                  content: {
+                    title: notif.title || 'AHTRI Notification',
+                    body: notif.body || '',
+                    sound: 'default',
+                    priority: Notifications.AndroidNotificationPriority.MAX,
+                    ...(Platform.OS === 'android' ? { channelId } : {}),
+                    data: {
+                      ...(notif.data_json || {}),
+                      type: notif.type,
+                      id: notif.id,
+                      notificationId: notif.id,
+                      channelId,
+                    },
                   },
-                },
-                trigger: null,
-              });
+                  trigger: null,
+                });
+              }
 
-              // Mark as read on server
+              // Mark as read on server so it is never re-fetched on app open or next sync
               ApiConfig.authorizedFetch(`/notifications/read/${encodeURIComponent(notif.id)}`, {
                 method: 'PATCH',
               }, { overrideUserId: userId }).catch(() => {});
             }
           }
 
-          await AsyncStorage.setItem(
-            `@ahtri_seen_notif_ids_${userId}`,
-            JSON.stringify(Array.from(seenIds).slice(-200)),
-          );
+          if (seenChanged) {
+            await AsyncStorage.setItem(
+              `@ahtri_seen_notif_ids_${userId}`,
+              JSON.stringify(Array.from(seenIds).slice(-300)),
+            );
+          }
         }
       }
     } catch (err: any) {
       console.warn('[BackgroundSync] Error syncing notifications:', err?.message);
     }
 
-    // 2. Check for newly assigned tasks
-    try {
-      const tasksRes = await ApiConfig.authorizedFetch(`/tasks?mr_id=${encodeURIComponent(userId)}`, { method: 'GET' }, {
-        overrideUserId: userId,
-      });
-      if (tasksRes.ok) {
-        const tasks = await tasksRes.json();
-        if (Array.isArray(tasks) && tasks.length > 0) {
-          const rawSeenTasks = await AsyncStorage.getItem(`@ahtri_seen_task_ids_${userId}`);
-          const seenTaskIds = new Set(rawSeenTasks ? JSON.parse(rawSeenTasks) : []);
-
-          for (const t of tasks) {
-            const isPending = t.status !== 'COMPLETED' && t.status !== 'CANCELLED' && t.status !== 'SUSPENDED';
-            if (t.assigned_mr_id === userId && isPending && !seenTaskIds.has(t.id)) {
-              seenTaskIds.add(t.id);
-              foundNewData = true;
-
-              await Notifications.scheduleNotificationAsync({
-                content: {
-                  title: '📋 New Task Assigned',
-                  body: `New visit: ${t.location_name || t.title} scheduled at ${t.time || 'Today'}`,
-                  sound: 'default',
-                  priority: Notifications.AndroidNotificationPriority.MAX,
-                  data: {
-                    taskId: t.id,
-                    type: 'TASK_ASSIGNED',
-                    channelId: 'ahtri_tasks',
-                  },
-                },
-                trigger: null,
-              });
-            }
-          }
-
-          await AsyncStorage.setItem(
-            `@ahtri_seen_task_ids_${userId}`,
-            JSON.stringify(Array.from(seenTaskIds).slice(-200)),
-          );
-        }
-      }
-    } catch (err: any) {
-      console.warn('[BackgroundSync] Error syncing tasks:', err?.message);
-    }
-
     return foundNewData
       ? BackgroundFetch.BackgroundFetchResult.NewData
       : BackgroundFetch.BackgroundFetchResult.NoData;
-  } catch (err) {
+  } catch {
     return BackgroundFetch.BackgroundFetchResult.Failed;
   }
 });

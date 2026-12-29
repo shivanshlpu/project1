@@ -164,7 +164,13 @@ export class AppController implements OnModuleInit {
     }
 
     if (body.latestVersion && body.latestVersion.trim()) {
-      currentAppVersion.latestVersion = body.latestVersion.trim();
+      const cleanVer = body.latestVersion.trim();
+      if (cleanVer.length > 40 || !/^[A-Za-z0-9._-]+$/.test(cleanVer)) {
+        throw new BadRequestException(
+          'Invalid latestVersion format. Only letters, numbers, dots, hyphens, and underscores are allowed.',
+        );
+      }
+      currentAppVersion.latestVersion = cleanVer;
     } else {
       
       const parts = (currentAppVersion.latestVersion || '1.0.3').split('.');

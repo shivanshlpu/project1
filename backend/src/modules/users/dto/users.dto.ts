@@ -1,4 +1,15 @@
-import { IsString, IsNotEmpty, IsEmail, IsOptional, IsEnum, IsBoolean } from 'class-validator';
+import {
+  IsString,
+  IsNotEmpty,
+  IsEmail,
+  IsOptional,
+  IsEnum,
+  IsBoolean,
+  IsArray,
+  ArrayMaxSize,
+  IsISO8601,
+  MaxLength,
+} from 'class-validator';
 
 export class CreateUserDto {
   @IsString()
@@ -164,4 +175,65 @@ export class UserFilterDto {
   area_id?: string;
   role?: string;
   status?: string;
+}
+
+export class ReportDeviceHealthDto {
+  @IsBoolean()
+  @IsOptional()
+  developer_mode?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  adb_enabled?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  is_mocked_gps?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  is_rooted?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  is_emulator?: boolean;
+
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  @IsOptional()
+  flags?: string[];
+
+  @IsEnum(['VERIFIED', 'WARNING', 'CRITICAL'])
+  @IsOptional()
+  status?: 'VERIFIED' | 'WARNING' | 'CRITICAL';
+
+  @IsString()
+  @MaxLength(160)
+  @IsOptional()
+  device_model?: string;
+
+  @IsString()
+  @MaxLength(80)
+  @IsOptional()
+  os_version?: string;
+
+  @IsISO8601()
+  @MaxLength(64)
+  @IsOptional()
+  checked_at?: string;
+
+  @IsString()
+  @MaxLength(500)
+  @IsOptional()
+  camera_error?: string;
+
+  @IsISO8601()
+  @MaxLength(64)
+  @IsOptional()
+  camera_error_at?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  clear_camera_error?: boolean;
 }

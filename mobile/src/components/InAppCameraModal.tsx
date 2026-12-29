@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Image,
   Linking,
   Modal,
@@ -17,6 +18,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import * as Location from 'expo-location';
 import { captureRef } from 'react-native-view-shot';
 import { CameraService, PhotoResult } from '../services/cameraService';
+import { DeviceSecurityService } from '../services/deviceSecurityService';
 import { LocationCoords, LocationService } from '../services/locationService';
 import {
   canProceedWithGps,
@@ -44,6 +46,7 @@ interface InAppCameraModalProps {
   initialFacing?: 'front' | 'back';
   title?: string;
   subtitle?: string;
+  userId?: string;
   userName?: string;
   locationHint?: string;
   targetWidth?: number;
@@ -57,6 +60,7 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
   initialFacing = 'front',
   title = 'Live Geotagged Camera',
   subtitle,
+  userId,
   userName,
   locationHint,
   targetWidth = 540,
@@ -70,6 +74,23 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
 
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [permissionBlocked, setPermissionBlocked] = useState(false);
+  const [permissionStatusText, setPermissionStatusText] = useState<string>('checking');
+  const [errorStage, setErrorStage] = useState<string | null>(null);
+  const userIdRef = useRef<string | undefined>(userId);
+  const permissionStatusRef = useRef<string>('checking');
+  const permissionBlockedRef = useRef<boolean>(false);
+  const reportedErrorClearedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    userIdRef.current = userId;
+  }, [userId]);
+
+  const updatePermissionMeta = (statusText: string, blocked: boolean) => {
+    permissionStatusRef.current = statusText;
+    permissionBlockedRef.current = blocked;
+    setPermissionStatusText(statusText);
+    setPermissionBlocked(blocked);
+  };
   const [facing, setFacing] = useState<CameraType>(
     initialFacing === 'back' ? CameraType.back : CameraType.front,
   );
@@ -183,7 +204,11 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
     setCapturedAt(null);
     setPreviewLoaded(false);
     setCameraError(null);
+    setErrorStage(null);
     setCameraReady(false);
+    setHasPermission(null);
+    updatePermissionMeta('checking', false);
+    reportedErrorClearedRef.current = false;
     setIsCapturing(false);
     setIsSaving(false);
 
@@ -199,25 +224,143 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
       return;
     }
 
+    const reportDiagnostic = (
+      stage: string,
+      message: string,
+      permStatus: string,
+      canAskAgain: boolean,
+    ) => {
+      DeviceSecurityService.reportCameraError(userIdRef.current, {
+        stage,
+        message,
+        facing: initialFacing,
+        permissionStatus: permStatus,
+        canAskAgain,
+      }).catch(() => {});
+    };
+
+    // Only timeout the non-interactive permission status check (NOT the user-facing Allow/Deny prompt)
+    let getPermTimedOut = false;
+    const getPermTimeout = setTimeout(() => {
+      getPermTimedOut = true;
+      if (!mountedRef.current || !sessionGuardRef.current.isCurrent(newSessionId)) return;
+      const msg = 'Unable to read camera permission state on this device.';
+      setErrorStage('PERMISSION_TIMEOUT');
+      setCameraError(msg);
+      updatePermissionMeta('timeout', false);
+      setHasPermission(false);
+      reportDiagnostic('PERMISSION_TIMEOUT', msg, 'timeout', true);
+    }, 6000);
+
     (async () => {
       try {
+        const existing = await Camera.getCameraPermissionsAsync();
+        clearTimeout(getPermTimeout);
+        if (getPermTimedOut || !mountedRef.current || !sessionGuardRef.current.isCurrent(newSessionId)) {
+          return;
+        }
+        if (existing.status === 'granted') {
+          updatePermissionMeta('granted', false);
+          setCameraError(null);
+          setErrorStage(null);
+          setHasPermission(true);
+          return;
+        }
+        // Prompt the user interactively with NO artificial timeout while they read the OS dialog
         const perm = await Camera.requestCameraPermissionsAsync();
         if (!mountedRef.current || !sessionGuardRef.current.isCurrent(newSessionId)) {
           return;
         }
-        setHasPermission(perm.status === 'granted');
-        setPermissionBlocked(perm.status !== 'granted' && !perm.canAskAgain);
+        const statusStr = String(perm.status || 'unknown');
+        const blocked = perm.status !== 'granted' && !perm.canAskAgain;
+        updatePermissionMeta(statusStr, blocked);
+        if (perm.status === 'granted') {
+          setCameraError(null);
+          setErrorStage(null);
+          setHasPermission(true);
+        } else {
+          setHasPermission(false);
+          reportDiagnostic(
+            perm.canAskAgain ? 'PERMISSION_DENIED' : 'PERMISSION_BLOCKED',
+            `Camera permission status: ${statusStr} (canAskAgain: ${perm.canAskAgain})`,
+            statusStr,
+            Boolean(perm.canAskAgain),
+          );
+        }
       } catch (err: any) {
+        clearTimeout(getPermTimeout);
         if (!mountedRef.current || !sessionGuardRef.current.isCurrent(newSessionId)) {
           return;
         }
+        const msg = err?.message || 'Unable to check camera permission.';
+        updatePermissionMeta('error', false);
         setHasPermission(false);
-        setCameraError(err?.message || 'Unable to check camera permission.');
+        setErrorStage('PERMISSION_ERROR');
+        setCameraError(msg);
+        reportDiagnostic('PERMISSION_ERROR', msg, 'error', true);
       }
     })();
 
     fetchLiveGpsAndAddress(newSessionId);
+
+    return () => {
+      clearTimeout(getPermTimeout);
+    };
   }, [visible, initialFacing]);
+
+  // Watchdog for silent expo-camera hangs (only runs while app is in foreground)
+  useEffect(() => {
+    if (!visible || Platform.OS === 'web') return;
+    if (hasPermission !== true || cameraReady || cameraError || capturedUri) return;
+    const activeSessionId = activeSessionRef.current;
+    let mountTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimer = () => {
+      if (mountTimer) {
+        clearTimeout(mountTimer);
+        mountTimer = null;
+      }
+    };
+
+    const startTimer = () => {
+      clearTimer();
+      if (AppState.currentState !== 'active') return;
+      mountTimer = setTimeout(() => {
+        if (
+          AppState.currentState !== 'active' ||
+          !mountedRef.current ||
+          !sessionGuardRef.current.isCurrent(activeSessionId)
+        ) {
+          return;
+        }
+        const summary = DeviceSecurityService.getDeviceSummary();
+        const msg = `In-app camera did not start within 7s on ${summary.device_model} (${summary.os_version}). Tap "Try Back Camera" or "Use Phone Camera" below.`;
+        setErrorStage('CAMERA_START_TIMEOUT');
+        setCameraError(msg);
+        DeviceSecurityService.reportCameraError(userIdRef.current, {
+          stage: 'CAMERA_START_TIMEOUT',
+          message: 'onCameraReady did not fire within 7s (silent hardware/OEM hang)',
+          facing: facing === CameraType.back ? 'back' : 'front',
+          permissionStatus: permissionStatusRef.current,
+          canAskAgain: !permissionBlockedRef.current,
+        }).catch(() => {});
+      }, 7000);
+    };
+
+    startTimer();
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        startTimer();
+      } else {
+        clearTimer();
+      }
+    });
+
+    return () => {
+      clearTimer();
+      sub.remove();
+    };
+  }, [visible, hasPermission, cameraReady, cameraError, capturedUri, cameraKey, facing]);
 
   const handleClose = () => {
     if (isSaving) {
@@ -367,20 +510,81 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
       if (!mountedRef.current || !sessionGuardRef.current.isCurrent(activeSessionId)) {
         return;
       }
-      setHasPermission(perm.status === 'granted');
-      setPermissionBlocked(perm.status !== 'granted' && !perm.canAskAgain);
+      const statusStr = String(perm.status || 'unknown');
+      const blocked = perm.status !== 'granted' && !perm.canAskAgain;
+      updatePermissionMeta(statusStr, blocked);
+      if (perm.status === 'granted') {
+        setCameraError(null);
+        setErrorStage(null);
+        setCameraReady(false);
+        setHasPermission(true);
+      } else {
+        setHasPermission(false);
+      }
     } catch (err: any) {
       if (!mountedRef.current || !sessionGuardRef.current.isCurrent(activeSessionId)) {
         return;
       }
+      updatePermissionMeta('error', false);
+      setErrorStage('PERMISSION_ERROR');
       setCameraError(err?.message || 'Unable to request camera permission.');
     }
   };
 
   const handleRetryCamera = () => {
+    reportedErrorClearedRef.current = false;
     setCameraError(null);
+    setErrorStage(null);
     setCameraReady(false);
     setCameraKey((k) => k + 1);
+  };
+
+  const handleTryOtherCamera = () => {
+    reportedErrorClearedRef.current = false;
+    setFacing((cur) => (cur === CameraType.front ? CameraType.back : CameraType.front));
+    setFlash(FlashMode.off);
+    setCameraError(null);
+    setErrorStage(null);
+    setCameraReady(false);
+    setCameraKey((k) => k + 1);
+  };
+
+  const handleSystemCameraFallback = async () => {
+    const activeSessionId = activeSessionRef.current;
+    const gate = canProceedWithGps(requireGps, gpsCoordsRef.current);
+    if (!gate.ok) {
+      Alert.alert(
+        gate.title || 'GPS Location Required',
+        gate.message || 'Please enable GPS and tap Refresh before taking a fallback photo.',
+      );
+      return;
+    }
+    try {
+      const photo = await CameraService.captureLivePhoto({
+        aspect: facing === CameraType.front ? [4, 4] : [4, 3],
+        quality: 0.45,
+        allowsEditing: false,
+        facingMode: facing === CameraType.back ? 'environment' : 'user',
+      });
+      if (!mountedRef.current || !sessionGuardRef.current.isCurrent(activeSessionId) || !photo) {
+        return;
+      }
+      const latest = gpsCoordsRef.current;
+      onCapture({
+        ...photo,
+        latitude: latest?.latitude,
+        longitude: latest?.longitude,
+        accuracy: latest?.accuracy ?? null,
+        is_mocked: Boolean(latest?.is_mocked),
+        captured_at: new Date().toISOString(),
+        location_label: (addressLabel || locationHint || '').slice(0, 255) || undefined,
+        photo_source: 'LIVE_IN_APP_CAMERA',
+        stamped: false,
+      });
+      onClose();
+    } catch (err: any) {
+      Alert.alert('System Camera Error', err?.message || 'Unable to launch phone camera app.');
+    }
   };
 
   const handleTakePicture = async () => {
@@ -418,7 +622,16 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
         return;
       }
       const msg = String(err?.message || err || 'Unable to capture photo.');
+      reportedErrorClearedRef.current = false;
+      setErrorStage('CAPTURE_ERROR');
       setCameraError(msg);
+      DeviceSecurityService.reportCameraError(userIdRef.current, {
+        stage: 'CAPTURE_ERROR',
+        message: msg,
+        facing: facing === CameraType.back ? 'back' : 'front',
+        permissionStatus: permissionStatusRef.current,
+        canAskAgain: !permissionBlockedRef.current,
+      }).catch(() => {});
       Alert.alert('Camera Error', msg);
     } finally {
       if (mountedRef.current && sessionGuardRef.current.isCurrent(activeSessionId)) {
@@ -640,8 +853,26 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
             <View style={styles.centerBox}>
               <Text style={styles.centerTitle}>Unable to Start Camera</Text>
               <Text style={styles.centerText}>{cameraError}</Text>
+              <View style={styles.diagBox}>
+                <Text style={styles.diagText}>Stage: {errorStage || 'MOUNT_ERROR'}</Text>
+                <Text style={styles.diagText}>
+                  Lens: {facing === CameraType.back ? 'Back' : 'Front'} • Permission: {permissionStatusText}
+                </Text>
+                <Text style={styles.diagText}>
+                  Device: {DeviceSecurityService.getDeviceSummary().device_model} ({DeviceSecurityService.getDeviceSummary().os_version})
+                </Text>
+                <Text style={styles.diagSubText}>Error logged to Admin Dashboard for troubleshooting.</Text>
+              </View>
               <TouchableOpacity style={styles.primaryActionBtn} onPress={handleRetryCamera}>
-                <Text style={styles.primaryActionText}>Retry Camera</Text>
+                <Text style={styles.primaryActionText}>Retry In-App Camera</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.secondaryActionBtn} onPress={handleTryOtherCamera}>
+                <Text style={styles.primaryActionText}>
+                  Try {facing === CameraType.front ? 'Back' : 'Front'} Camera
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.fallbackActionBtn} onPress={handleSystemCameraFallback}>
+                <Text style={styles.primaryActionText}>Use Phone Camera (Fallback)</Text>
               </TouchableOpacity>
             </View>
           ) : (
@@ -653,10 +884,25 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
                 type={facing}
                 flashMode={isFrontCamera ? FlashMode.off : flash}
                 ratio="4:3"
-                onCameraReady={() => setCameraReady(true)}
+                onCameraReady={() => {
+                  setCameraReady(true);
+                  if (!reportedErrorClearedRef.current && userIdRef.current) {
+                    reportedErrorClearedRef.current = true;
+                    DeviceSecurityService.clearCameraError(userIdRef.current).catch(() => {});
+                  }
+                }}
                 onMountError={(e: any) => {
                   const msg = e?.message || 'Camera hardware failed to initialize on this device.';
+                  setErrorStage('MOUNT_ERROR');
                   setCameraError(msg);
+                  reportedErrorClearedRef.current = false;
+                  DeviceSecurityService.reportCameraError(userIdRef.current, {
+                    stage: 'MOUNT_ERROR',
+                    message: msg,
+                    facing: facing === CameraType.back ? 'back' : 'front',
+                    permissionStatus: permissionStatusRef.current,
+                    canAskAgain: !permissionBlockedRef.current,
+                  }).catch(() => {});
                 }}
               />
               {!cameraReady && (
@@ -889,6 +1135,41 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
+  },
+  secondaryActionBtn: {
+    backgroundColor: '#1E40AF',
+    paddingHorizontal: 22,
+    paddingVertical: 11,
+    borderRadius: 10,
+    width: '100%',
+    alignItems: 'center',
+  },
+  fallbackActionBtn: {
+    backgroundColor: '#B45309',
+    paddingHorizontal: 22,
+    paddingVertical: 11,
+    borderRadius: 10,
+    width: '100%',
+    alignItems: 'center',
+  },
+  diagBox: {
+    width: '100%',
+    backgroundColor: '#0F172A',
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 8,
+    padding: 10,
+    gap: 3,
+  },
+  diagText: {
+    color: '#FCA5A5',
+    fontSize: 11,
+    fontFamily: Platform.OS === 'android' ? 'monospace' : undefined,
+  },
+  diagSubText: {
+    color: '#94A3B8',
+    fontSize: 10.5,
+    marginTop: 2,
   },
   cameraContainer: {
     flex: 1,

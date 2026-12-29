@@ -40,6 +40,72 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   private initialTimer: NodeJS.Timeout | null = null;
   private isCheckingReminders = false;
   private readonly dispatchedDedupeKeys = new Set<string>();
+  private readonly inFlightDedupeKeys = new Set<string>();
+  private readonly recentSendFingerprints = new Map<string, number>();
+
+  private extractEntityId(data: Record<string, any> | undefined): string {
+    if (!data || typeof data !== 'object') return '';
+    const candidate =
+      data.dedupeKey ??
+      data.scheduleKey ??
+      data.taskId ??
+      data.task_id ??
+      data.orderId ??
+      data.leaveId ??
+      data.approvalId ??
+      data.entityId ??
+      data.submissionId ??
+      data.permissionId ??
+      data.requestId ??
+      data.planId ??
+      data.entryId ??
+      data.batchId ??
+      data.claimId ??
+      data.competitionId ??
+      data.location_id ??
+      data.medicineId ??
+      data.version ??
+      '';
+    return candidate ? String(candidate) : '';
+  }
+
+  private buildAndroidTag(data: Record<string, any> | undefined, notifType: string, fallbackId: string): string {
+    const raw =
+      data?.dedupeKey ||
+      data?.scheduleKey ||
+      (this.extractEntityId(data) ? `${notifType}_${this.extractEntityId(data)}` : '') ||
+      fallbackId;
+    const sanitized = String(raw || fallbackId)
+      .replace(/[^a-zA-Z0-9_.-]/g, '_')
+      .slice(0, 64);
+    return sanitized || fallbackId.slice(0, 64);
+  }
+
+  private pruneDedupeCaches(nowMs: number) {
+    if (this.dispatchedDedupeKeys.size > 5000) {
+      const iter = this.dispatchedDedupeKeys.values();
+      for (let i = 0; i < 1000; i++) {
+        const next = iter.next();
+        if (next.done) break;
+        this.dispatchedDedupeKeys.delete(next.value);
+      }
+    }
+    if (this.recentSendFingerprints.size > 2000) {
+      for (const [k, ts] of this.recentSendFingerprints.entries()) {
+        if (nowMs - ts > 10 * 60 * 1000) {
+          this.recentSendFingerprints.delete(k);
+        }
+      }
+      if (this.recentSendFingerprints.size > 2000) {
+        const iter = this.recentSendFingerprints.keys();
+        for (let i = 0; i < 500; i++) {
+          const next = iter.next();
+          if (next.done) break;
+          this.recentSendFingerprints.delete(next.value);
+        }
+      }
+    }
+  }
 
   constructor(private readonly db: DatabaseService) {}
 
@@ -160,6 +226,13 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     data: Record<string, any> = {},
     dedupeKey?: string,
   ): Promise<number> {
+    if (
+      dedupeKey &&
+      this.db.supabase?.isConnected &&
+      (this.db.initialSupabaseSyncComplete === false || this.db.notificationsSyncedFromSupabase === false)
+    ) {
+      return 0;
+    }
     const roleSet = new Set(roles);
     const recipients = this.db.users.filter(
       (u) => roleSet.has(u.role) && u.status === 'ACTIVE' && !u.deleted_at,
@@ -168,7 +241,12 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     for (const user of recipients) {
       const userDedupeKey = dedupeKey ? `${user.id}::${dedupeKey}` : '';
       if (dedupeKey) {
-        if (this.dispatchedDedupeKeys.has(userDedupeKey)) continue;
+        if (
+          this.dispatchedDedupeKeys.has(userDedupeKey) ||
+          this.inFlightDedupeKeys.has(userDedupeKey)
+        ) {
+          continue;
+        }
         const alreadySentLocal = this.db.notifications.some(
           (n) =>
             n.user_id === user.id &&
@@ -178,27 +256,34 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
           this.dispatchedDedupeKeys.add(userDedupeKey);
           continue;
         }
-        const alreadySentRemote = await this.db.hasNotificationWithDedupeKey(user.id, dedupeKey);
-        if (alreadySentRemote) {
+        const remoteCheck = await this.db.checkNotificationDedupeKey(user.id, dedupeKey);
+        if (remoteCheck.error) {
+          // Fail closed on transient Supabase lookup failure; retry on next tick without caching
+          continue;
+        }
+        if (remoteCheck.found) {
           this.dispatchedDedupeKeys.add(userDedupeKey);
           continue;
         }
-        this.dispatchedDedupeKeys.add(userDedupeKey);
+        this.inFlightDedupeKeys.add(userDedupeKey);
       }
-      await this.sendPushNotification(user.id, title, body, {
-        ...data,
-        ...(dedupeKey ? { dedupeKey } : {}),
-      });
-      sentCount++;
-    }
-    if (this.dispatchedDedupeKeys.size > 5000) {
-      const iter = this.dispatchedDedupeKeys.values();
-      for (let i = 0; i < 1000; i++) {
-        const next = iter.next();
-        if (next.done) break;
-        this.dispatchedDedupeKeys.delete(next.value);
+      try {
+        await this.sendPushNotification(user.id, title, body, {
+          ...data,
+          ...(dedupeKey ? { dedupeKey } : {}),
+          _skipDedupeKeyCheck: Boolean(dedupeKey),
+        });
+        if (dedupeKey) {
+          this.dispatchedDedupeKeys.add(userDedupeKey);
+        }
+        sentCount++;
+      } finally {
+        if (dedupeKey) {
+          this.inFlightDedupeKeys.delete(userDedupeKey);
+        }
       }
     }
+    this.pruneDedupeCaches(Date.now());
     return sentCount;
   }
 
@@ -309,96 +394,215 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async sendPushNotification(userId: string, title: string, body: string, data?: any) {
-    // 1. Authoritative in-database record (persisted across reboots)
-    const notif: Notification = {
-      id: `notif-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-      user_id: userId,
-      type: data?.type || 'GENERAL',
-      title,
-      body,
-      data_json: data || {},
-      created_at: new Date().toISOString(),
-    };
-    this.db.notifications.unshift(notif);
-    if (this.db.notifications.length > 500) {
-      this.db.notifications.pop();
-    }
-    this.db.persistToDisk();
-    this.db.persistNotification(notif).catch(() => {});
+    const skipDedupeKeyCheck = Boolean(data?._skipDedupeKeyCheck);
+    const cleanData: Record<string, any> =
+      data && typeof data === 'object' ? { ...data } : {};
+    delete cleanData._skipDedupeKeyCheck;
 
-    // 2. Resolve appropriate Android Notification Channel
-    const channelId =
-      data?.channelId ||
-      (data?.type === 'STOCK_REMINDER'
-        ? 'ahtri_stock'
-        : data?.type === 'APP_UPDATE'
-        ? 'ahtri_updates'
-        : data?.type === 'LEAVE_DECISION'
-        ? 'ahtri_approvals'
-        : 'ahtri_tasks');
+    const notifType = String(cleanData.type || 'GENERAL');
+    const dedupeKey = String(cleanData.dedupeKey || cleanData.scheduleKey || '').trim();
+    const nowMs = Date.now();
 
-    // 3. Dispatch directly via Firebase Cloud Messaging (FCM v1)
-    const token = this.db.fcmTokens.get(userId);
-    if (!token || token.startsWith('DEVICE_') || token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken[')) {
-      console.log(`[Push] No valid native FCM token registered for user ${userId}; notification stored in database.`);
-      return notif;
-    }
-
-    const messaging = this.getFirebaseMessaging();
-    if (!messaging) {
-      return notif;
+    // 0a. Persistent dedupeKey / scheduleKey check (protects direct callers & cross-restart sends)
+    const userDedupeKey = dedupeKey ? `${userId}::${dedupeKey}` : '';
+    let ownsInFlightKey = false;
+    if (!skipDedupeKeyCheck && dedupeKey) {
+      if (
+        this.db.supabase?.isConnected &&
+        (this.db.initialSupabaseSyncComplete === false || this.db.notificationsSyncedFromSupabase === false)
+      ) {
+        return null;
+      }
+      if (
+        this.dispatchedDedupeKeys.has(userDedupeKey) ||
+        this.inFlightDedupeKeys.has(userDedupeKey)
+      ) {
+        return (
+          this.db.notifications.find(
+            (n) =>
+              n.user_id === userId &&
+              (n.data_json?.dedupeKey === dedupeKey || n.data_json?.scheduleKey === dedupeKey),
+          ) || null
+        );
+      }
+      const existingLocal = this.db.notifications.find(
+        (n) =>
+          n.user_id === userId &&
+          (n.data_json?.dedupeKey === dedupeKey || n.data_json?.scheduleKey === dedupeKey),
+      );
+      if (existingLocal) {
+        this.dispatchedDedupeKeys.add(userDedupeKey);
+        return existingLocal;
+      }
+      const remoteCheck = await this.db.checkNotificationDedupeKey(userId, dedupeKey);
+      if (remoteCheck.error) {
+        // Fail closed on transient lookup error so we never send a duplicate
+        return null;
+      }
+      if (remoteCheck.found) {
+        this.dispatchedDedupeKeys.add(userDedupeKey);
+        return null;
+      }
+      this.inFlightDedupeKeys.add(userDedupeKey);
+      ownsInFlightKey = true;
     }
 
     try {
-      const stringData: Record<string, string> = {
-        channelId: String(channelId),
-        notificationId: String(notif.id),
+      // 0b. Short-window content/entity fingerprint dedupe (stops double-taps, retries, rapid re-saves)
+      const entityId = this.extractEntityId(cleanData);
+      const fingerprintKey = `${userId}::${notifType}::${entityId}::${title}::${body}`;
+      const ttlMs = notifType === 'TASK_ASSIGNED' && entityId ? 5 * 60 * 1000 : 2 * 60 * 1000;
+      const prevSentAt = this.recentSendFingerprints.get(fingerprintKey);
+      if (prevSentAt && nowMs - prevSentAt < ttlMs) {
+        if (ownsInFlightKey) this.dispatchedDedupeKeys.add(userDedupeKey);
+        return (
+          this.db.notifications.find(
+            (n) =>
+              n.user_id === userId &&
+              n.type === notifType &&
+              n.title === title &&
+              n.body === body &&
+              this.extractEntityId(n.data_json) === entityId,
+          ) || null
+        );
+      }
+      const recentDbDup = this.db.notifications.find((n) => {
+        if (n.user_id !== userId || n.type !== notifType || n.title !== title || n.body !== body) {
+          return false;
+        }
+        if (this.extractEntityId(n.data_json) !== entityId) return false;
+        const createdMs = n.created_at ? Date.parse(n.created_at) : Number.NaN;
+        return Number.isFinite(createdMs) && nowMs - createdMs < ttlMs;
+      });
+      if (recentDbDup) {
+        this.recentSendFingerprints.set(fingerprintKey, nowMs);
+        if (ownsInFlightKey) this.dispatchedDedupeKeys.add(userDedupeKey);
+        return recentDbDup;
+      }
+      this.recentSendFingerprints.set(fingerprintKey, nowMs);
+      this.pruneDedupeCaches(nowMs);
+
+      // 1. Resolve channel & FCM availability before persisting so polling never races an in-flight push
+      const channelId =
+        cleanData.channelId ||
+        (notifType === 'STOCK_REMINDER'
+          ? 'ahtri_stock'
+          : notifType === 'APP_UPDATE'
+          ? 'ahtri_updates'
+          : notifType === 'LEAVE_DECISION' || notifType === 'APPROVAL_DECISION'
+          ? 'ahtri_approvals'
+          : 'ahtri_tasks');
+
+      const token = this.db.fcmTokens.get(userId);
+      const hasValidToken = Boolean(
+        token &&
+          !token.startsWith('DEVICE_') &&
+          !token.startsWith('ExponentPushToken[') &&
+          !token.startsWith('ExpoPushToken['),
+      );
+      const messaging = hasValidToken ? this.getFirebaseMessaging() : null;
+
+      // 2. Authoritative in-database record (mark fcm_dispatching while FCM send is in-flight)
+      const notif: Notification = {
+        id: `notif-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+        user_id: userId,
+        type: notifType,
+        title,
+        body,
+        data_json: {
+          ...cleanData,
+          channelId,
+          ...(messaging ? { fcm_dispatching: true } : {}),
+        },
+        created_at: new Date().toISOString(),
       };
-      if (data && typeof data === 'object') {
-        for (const [k, v] of Object.entries(data)) {
+      this.db.notifications.unshift(notif);
+      if (this.db.notifications.length > 500) {
+        this.db.notifications.pop();
+      }
+
+      // 3. Dispatch directly via Firebase Cloud Messaging (FCM v1) with Android tag collapse
+      if (!hasValidToken) {
+        console.log(`[Push] No valid native FCM token registered for user ${userId}; notification stored in database.`);
+        this.db.persistToDisk();
+        this.db.persistNotification(notif).catch(() => {});
+        if (ownsInFlightKey) this.dispatchedDedupeKeys.add(userDedupeKey);
+        return notif;
+      }
+
+      if (!messaging) {
+        this.db.persistToDisk();
+        this.db.persistNotification(notif).catch(() => {});
+        if (ownsInFlightKey) this.dispatchedDedupeKeys.add(userDedupeKey);
+        return notif;
+      }
+
+      try {
+        const stringData: Record<string, string> = {
+          channelId: String(channelId),
+          notificationId: String(notif.id),
+        };
+        for (const [k, v] of Object.entries(cleanData)) {
           if (v !== undefined && v !== null) {
             stringData[k] = typeof v === 'string' ? v : JSON.stringify(v);
           }
         }
+
+        const collapseTag = this.buildAndroidTag(cleanData, notifType, notif.id);
+        const messageId = await messaging.send({
+          token: token!,
+          notification: {
+            title,
+            body,
+          },
+          android: {
+            priority: 'high',
+            collapseKey: collapseTag,
+            notification: {
+              channelId,
+              sound: 'default',
+              tag: collapseTag,
+            },
+          },
+          data: stringData,
+        });
+        const updatedData = { ...(notif.data_json || {}) };
+        delete updatedData.fcm_dispatching;
+        notif.data_json = {
+          ...updatedData,
+          fcm_sent: true,
+          fcm_sent_at: new Date().toISOString(),
+          fcm_message_id: messageId,
+        };
+        console.log(`[Push] Dispatched direct FCM push to ${userId} [channel: ${channelId}, tag: ${collapseTag}]: ${messageId}`);
+      } catch (err: any) {
+        const updatedData = { ...(notif.data_json || {}) };
+        delete updatedData.fcm_dispatching;
+        notif.data_json = {
+          ...updatedData,
+          fcm_sent: false,
+        };
+        console.warn(`[Push] Error dispatching FCM push to ${userId}:`, err?.code || err?.message);
+        if (
+          err?.code === 'messaging/registration-token-not-registered' ||
+          err?.code === 'messaging/invalid-registration-token'
+        ) {
+          this.db.fcmTokens.delete(userId);
+          this.db.deleteFcmToken(userId).catch(() => {});
+        }
       }
 
-      const messageId = await messaging.send({
-        token,
-        notification: {
-          title,
-          body,
-        },
-        android: {
-          priority: 'high',
-          notification: {
-            channelId,
-            sound: 'default',
-          },
-        },
-        data: stringData,
-      });
-      notif.data_json = {
-        ...(notif.data_json || {}),
-        fcm_sent: true,
-        fcm_sent_at: new Date().toISOString(),
-        fcm_message_id: messageId,
-      };
+      // Persist once after FCM attempt settles so Supabase always has the final fcm_sent flag
+      // and never overwrites read_at with an earlier intermediate upsert.
       this.db.persistToDisk();
       this.db.persistNotification(notif).catch(() => {});
-      console.log(`[Push] Dispatched direct FCM push to ${userId} [channel: ${channelId}]: ${messageId}`);
-    } catch (err: any) {
-      console.warn(`[Push] Error dispatching FCM push to ${userId}:`, err?.code || err?.message);
-      if (
-        err?.code === 'messaging/registration-token-not-registered' ||
-        err?.code === 'messaging/invalid-registration-token'
-      ) {
-        this.db.fcmTokens.delete(userId);
-        this.db.persistToDisk();
-        this.db.deleteFcmToken(userId).catch(() => {});
+      if (ownsInFlightKey) this.dispatchedDedupeKeys.add(userDedupeKey);
+      return notif;
+    } finally {
+      if (ownsInFlightKey) {
+        this.inFlightDedupeKeys.delete(userDedupeKey);
       }
     }
-
-    return notif;
   }
 }
 

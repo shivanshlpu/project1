@@ -20,7 +20,6 @@ import type { PhotoResult } from '../services/cameraService';
 import { InAppCameraModal, CapturedGeoPhoto } from '../components/InAppCameraModal';
 import { ApiConfig } from '../services/apiConfig';
 import { formatDateDDMMYYYY } from '../utils/dateFormatter';
-import { NotificationService } from '../services/notificationService';
 import * as FileSystem from 'expo-file-system';
 
 export interface MobileTaskItem {
@@ -431,22 +430,6 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
   }, [currentUserId]);
 
   
-  useEffect(() => {
-    AsyncStorage.getItem(`@ahtri_seen_task_ids_${currentUserId}`)
-      .then((raw) => {
-        if (raw) {
-          try {
-            const arr = JSON.parse(raw);
-            if (Array.isArray(arr)) {
-              arr.forEach((id: string) => seenTaskIdsRef.current.add(id));
-            }
-          } catch {}
-        }
-      })
-      .catch(() => {});
-  }, [currentUserId]);
-
-  
   const restoreCachedTasks = async () => {
     try {
       const raw = await AsyncStorage.getItem(`@ahtri_all_tasks_cache_${currentUserId}`);
@@ -564,56 +547,6 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
 
           if (finalTasks.length === 0) {
             seenTaskIdsRef.current.clear();
-            await AsyncStorage.setItem(
-              `@ahtri_seen_task_ids_${currentUserId}`,
-              JSON.stringify([])
-            ).catch(() => {});
-          }
-
-          const rawSeen = await AsyncStorage.getItem(`@ahtri_seen_task_ids_${currentUserId}`).catch(() => null);
-          if (rawSeen) {
-            try {
-              const arr = JSON.parse(rawSeen);
-              if (Array.isArray(arr)) arr.forEach((id: string) => seenTaskIdsRef.current.add(id));
-            } catch {}
-          }
-
-          if (isInitialLoadRef.current) {
-            // First run on screen mount: register all active backend tasks as seen so visiting the Tasks page NEVER spams notifications!
-            activeBackendTasks.forEach((t: any) => {
-              seenTaskIdsRef.current.add(t.id);
-            });
-            AsyncStorage.setItem(
-              `@ahtri_seen_task_ids_${currentUserId}`,
-              JSON.stringify(Array.from(seenTaskIdsRef.current))
-            ).catch(() => {});
-            isInitialLoadRef.current = false;
-          } else {
-            // Subsequent live interval ticks: only notify genuinely new tasks that arrive while watching
-            let hasNewTask = false;
-            activeBackendTasks.forEach((t: any) => {
-              if (t.assigned_mr_id === currentUserId && t.status !== 'COMPLETED' && !isCancelledTask(t.status)) {
-                if (!seenTaskIdsRef.current.has(t.id)) {
-                  seenTaskIdsRef.current.add(t.id);
-                  hasNewTask = true;
-                  NotificationService.notifyTaskAssigned({
-                    id: t.id,
-                    title: t.title,
-                    location_name: t.location_name,
-                    address: t.address,
-                    time: t.time,
-                    priority: t.priority,
-                  });
-                }
-              }
-            });
-
-            if (hasNewTask) {
-              AsyncStorage.setItem(
-                `@ahtri_seen_task_ids_${currentUserId}`,
-                JSON.stringify(Array.from(seenTaskIdsRef.current))
-              ).catch(() => {});
-            }
           }
 
           setAllTasks(finalTasks);
@@ -2533,6 +2466,7 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
         initialFacing="back"
         title="Clinic Visit Photo Proof"
         subtitle={completingTask?.location_name || 'Live geotagged visit verification'}
+        userId={currentUserId}
         userName={currentUserName}
         locationHint={completingTask?.location_name}
         targetWidth={540}

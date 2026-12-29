@@ -2,7 +2,7 @@
   "expo": {
     "name": "AHTRI FFA",
     "slug": "ahtri-ffa-mobile",
-    "version": "1.0.68",
+    "version": "1.0.69",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.ahtri.ffa",
-      "versionCode": 69,
+      "versionCode": 70,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0B2545"
@@ -76,7 +76,8 @@
       ],
       "expo-notifications",
       "./plugins/withReleaseSigning",
-      "./plugins/withFirebasePush"
+      "./plugins/withFirebasePush",
+      "./plugins/withDeviceSecurity"
     ]
   }
 }

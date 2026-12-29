@@ -853,6 +853,8 @@ export class TourPlansService implements OnModuleInit {
         ? 'REJECTED'
         : 'SUBMITTED';
 
+    const prevPlanStatus = (plan.status || 'SUBMITTED').toUpperCase();
+    const subEpoch = plan.submitted_at ? Date.parse(plan.submitted_at) || 0 : 0;
     plan.status = normStatus;
     plan.approved_by = adminId;
     plan.approved_at = new Date().toISOString();
@@ -877,12 +879,18 @@ export class TourPlansService implements OnModuleInit {
 
     await this.db.flushToDisk();
 
-    // Send push notification to MR
+    // Send push notification to MR (scoped to submission cycle + transition so resubmissions notify)
     this.notificationsService.sendPushNotification(
       plan.mr_id,
       normStatus === 'APPROVED' ? '✅ Tour Plan Approved' : '❌ Tour Plan Rejected',
       `Your Monthly Tour Plan for ${plan.month} has been ${normStatus === 'APPROVED' ? 'approved' : 'rejected'}.${dto.remarks ? ` Note: "${dto.remarks}"` : ''}`,
-      { planId: plan.id, month: plan.month, status: plan.status, type: 'TP_STATUS' },
+      {
+        planId: plan.id,
+        month: plan.month,
+        status: plan.status,
+        type: 'TP_STATUS',
+        dedupeKey: `TP_STATUS_${plan.id}_${subEpoch}_${prevPlanStatus}_to_${normStatus}`,
+      },
     );
 
     return plan;
@@ -901,6 +909,8 @@ export class TourPlansService implements OnModuleInit {
     const entry = plan.entries.find((e) => e.id === entryId);
     if (!entry) throw new NotFoundException('Tour Plan entry not found');
 
+    const prevEntryStatus = (entry.reimbursement_status || 'PENDING').toUpperCase();
+    const subEpoch = plan.submitted_at ? Date.parse(plan.submitted_at) || 0 : 0;
     entry.reimbursement_status = status;
     if (remarks) {
       plan.remarks = plan.remarks ? `${plan.remarks} | ${remarks}` : remarks;
@@ -933,12 +943,18 @@ export class TourPlansService implements OnModuleInit {
     await this.db.persistMonthlyTourPlan(plan);
     await this.db.flushToDisk();
 
-    // Send push notification to MR
+    // Send push notification to MR (scoped to submission cycle + transition)
     this.notificationsService.sendPushNotification(
       plan.mr_id,
       status === 'APPROVED' ? '💰 Reimbursement Approved' : '❌ Reimbursement Rejected',
       `Reimbursement for visit on ${entry.date} (${entry.planned_area || entry.route_batch_name || 'Travel'}) has been ${status.toLowerCase()}.${remarks ? ` Note: "${remarks}"` : ''}`,
-      { planId: plan.id, entryId: entry.id, status, type: 'TP_REIMBURSEMENT_STATUS' },
+      {
+        planId: plan.id,
+        entryId: entry.id,
+        status,
+        type: 'TP_REIMBURSEMENT_STATUS',
+        dedupeKey: `TP_REIMB_${plan.id}_${entry.id}_${subEpoch}_${prevEntryStatus}_to_${status}`,
+      },
     );
 
     return plan;
@@ -1357,6 +1373,7 @@ export class TourPlansService implements OnModuleInit {
     const normStatus =
       statusUpper === 'APPROVED' || statusUpper === 'APPROVE' ? 'APPROVED' : 'REJECTED';
 
+    const prevReqStatus = (request.status || 'PENDING').toUpperCase();
     request.status = normStatus;
     request.admin_id = adminUser.id;
     request.admin_name = adminUser.name;
@@ -1424,7 +1441,12 @@ export class TourPlansService implements OnModuleInit {
       request.mr_id,
       normStatus === 'APPROVED' ? '✅ TP Changes Approved' : '❌ TP Changes Rejected',
       `Your requested changes for ${request.date} (${request.requested_batch_name}) have been ${normStatus === 'APPROVED' ? 'approved' : 'rejected'}.${dto.admin_remarks ? ` Note: "${dto.admin_remarks}"` : ''}`,
-      { requestId: request.id, status: normStatus, type: 'ROUTE_CHANGE_REVIEW' },
+      {
+        requestId: request.id,
+        status: normStatus,
+        type: 'ROUTE_CHANGE_REVIEW',
+        dedupeKey: `ROUTE_CHANGE_${request.id}_${prevReqStatus}_to_${normStatus}`,
+      },
     );
 
     return request;

@@ -103,6 +103,25 @@ export const resolveMemberHq = (m: any, hqList?: Array<{ id: string; name: strin
   };
 };
 
+const formatSafeDateLabel = (raw?: string, includeTime = false): string | null => {
+  if (!raw) return null;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return includeTime
+    ? parsed.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : parsed.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+};
+
+const extractMemberSecurityFlags = (m: MRMemberItem): string[] => {
+  const rawFlags = Array.isArray(m.device_security_flags) ? m.device_security_flags : [];
+  const flags: string[] = [];
+  if (m.device_mock_gps || rawFlags.includes('FAKE_GPS')) flags.push('Fake GPS');
+  if (m.device_rooted || rawFlags.includes('ROOTED_DEVICE')) flags.push('Rooted / Jailbroken');
+  if (m.device_developer_mode || rawFlags.includes('DEVELOPER_MODE')) flags.push('Developer Mode');
+  if (m.device_adb_enabled || rawFlags.includes('USB_DEBUGGING')) flags.push('USB Debugging');
+  return flags;
+};
+
 const cleanAndSanitizeMembers = (rawList: any[]): MRMemberItem[] => {
   if (!Array.isArray(rawList)) return [];
   return rawList
@@ -1117,6 +1136,10 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
                   const isBound = Boolean(m.device_id || m.device_bound_at);
                   const hasLoggedIn = Boolean(m.device_id || m.device_bound_at || m.last_login_at);
                   const pendingAuth = pendingAuthMap[m.id];
+                  const secFlags = Array.isArray(m.device_security_flags) ? m.device_security_flags : [];
+                  const hasSecurityIssue =
+                    Boolean(m.device_developer_mode || m.device_adb_enabled || m.device_mock_gps || m.device_rooted || m.device_last_camera_error) ||
+                    secFlags.length > 0;
                   return (
                     <button
                       key={m.id}
@@ -1174,6 +1197,8 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
                       </div>
                       {isSuperAdminOrAdmin ? (
                         <span title="Administrator Active"><ShieldCheck size={13} color="#2563EB" /></span>
+                      ) : hasSecurityIssue ? (
+                        <span title={`Security/Camera Issue: ${[...extractMemberSecurityFlags(m), m.device_last_camera_error ? 'Camera Error' : ''].filter(Boolean).join(', ') || 'See Device Security column'}`}><AlertTriangle size={14} color="#DC2626" /></span>
                       ) : isBound ? (
                         <span title={m.device_model ? `Locked to ${m.device_model}` : "Device Bound / Logged In"}><ShieldCheck size={13} color="#0F8B5A" /></span>
                       ) : pendingAuthMap[m.id] ? (
@@ -1955,6 +1980,7 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
                   <th style={{ padding: '10px 14px' }}>Assigned Territory</th>
                   <th style={{ padding: '10px 14px' }}>Assigned Route Batches</th>
                   <th style={{ padding: '10px 14px' }}>Account Status</th>
+                  <th style={{ padding: '10px 14px', minWidth: '175px' }}>Device Security</th>
                   <th style={{ padding: '10px 14px' }}>Performance Points</th>
                   <th style={{ padding: '10px 14px', textAlign: 'right' }}>Actions</th>
                 </tr>
@@ -2200,6 +2226,88 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
                         </div>
                       </td>
 
+                      {/* Device Security (Developer Mode, Fake GPS, Root/Jailbreak, Camera Diagnostics) */}
+                      <td style={{ padding: '10px 14px', minWidth: '175px' }}>
+                        {(() => {
+                          const flags = extractMemberSecurityFlags(m);
+                          const hasCamErr = Boolean(m.device_last_camera_error);
+                          const checkedLabel = formatSafeDateLabel(m.device_security_checked_at, false);
+                          const camErrLabel = formatSafeDateLabel(m.device_last_camera_error_at, true);
+                          if (isSuperAdminOrAdmin && flags.length === 0 && !hasCamErr) {
+                            return <span style={{ fontSize: '11px', color: '#64748B' }}>—</span>;
+                          }
+                          if (flags.length === 0 && !hasCamErr) {
+                            if (checkedLabel) {
+                              return (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', width: 'fit-content', fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: '#DCFCE7', color: '#166534', border: '1px solid #86EFAC' }}>
+                                    <ShieldCheck size={11} /> Clean / Verified
+                                  </span>
+                                  <span style={{ fontSize: '9.5px', color: '#64748B' }}>
+                                    Checked: {checkedLabel}
+                                  </span>
+                                </div>
+                              );
+                            }
+                            return (
+                              <span style={{ fontSize: '10.5px', color: '#64748B', fontStyle: 'italic' }}>
+                                Pending app check
+                              </span>
+                            );
+                          }
+                          return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px' }}>
+                                {flags.map((flag) => {
+                                  const isCritical = flag === 'Fake GPS' || flag === 'Rooted / Jailbroken';
+                                  return (
+                                    <span
+                                      key={flag}
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '3px',
+                                        fontSize: '10px',
+                                        fontWeight: 700,
+                                        padding: '2px 6px',
+                                        borderRadius: '4px',
+                                        background: isCritical ? '#FEE2E2' : '#FEF3C7',
+                                        color: isCritical ? '#991B1B' : '#92400E',
+                                        border: `1px solid ${isCritical ? '#FCA5A5' : '#FCD34D'}`,
+                                      }}
+                                    >
+                                      <AlertTriangle size={10} /> {flag}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                              {hasCamErr && (
+                                <div
+                                  title={m.device_last_camera_error}
+                                  style={{
+                                    fontSize: '10px',
+                                    color: '#991B1B',
+                                    background: '#FEF2F2',
+                                    border: '1px solid #FECACA',
+                                    borderRadius: '4px',
+                                    padding: '3px 6px',
+                                    maxWidth: '210px',
+                                    wordBreak: 'break-word',
+                                  }}
+                                >
+                                  <strong>Camera Error:</strong> {m.device_last_camera_error}
+                                  {camErrLabel && (
+                                    <div style={{ fontSize: '9px', color: '#64748B', marginTop: '2px' }}>
+                                      {camErrLabel}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </td>
+
                       {/* Performance Points */}
                       <td style={{ padding: '10px 14px' }}>
                         <span
@@ -2353,6 +2461,46 @@ Note: Authenticate using your initial onboarding password. Device locks to your 
                       <div>
                         <strong>Device:</strong>{' '}
                         {isBound ? (m.device_model || 'Locked') : pendingAuth ? `OTP ${pendingAuth.otp}` : 'Unpaired'}
+                      </div>
+                      <div style={{ gridColumn: '1 / -1' }}>
+                        <strong>Security:</strong>{' '}
+                        {(() => {
+                          const flags = extractMemberSecurityFlags(m);
+                          const hasCamErr = Boolean(m.device_last_camera_error);
+                          const checkedLabel = formatSafeDateLabel(m.device_security_checked_at, false);
+                          const camErrLabel = formatSafeDateLabel(m.device_last_camera_error_at, true);
+                          if (flags.length === 0 && !hasCamErr) {
+                            return checkedLabel ? `Clean / Verified (${checkedLabel})` : 'Pending app check';
+                          }
+                          return (
+                            <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 4, marginTop: 2 }}>
+                              {flags.map((flag) => {
+                                const isCritical = flag === 'Fake GPS' || flag === 'Rooted / Jailbroken';
+                                return (
+                                  <span
+                                    key={flag}
+                                    style={{
+                                      fontSize: 10.5,
+                                      fontWeight: 700,
+                                      padding: '1px 6px',
+                                      borderRadius: 4,
+                                      background: isCritical ? '#FEE2E2' : '#FEF3C7',
+                                      color: isCritical ? '#991B1B' : '#92400E',
+                                      border: `1px solid ${isCritical ? '#FCA5A5' : '#FCD34D'}`,
+                                    }}
+                                  >
+                                    {flag}
+                                  </span>
+                                );
+                              })}
+                              {hasCamErr && (
+                                <span style={{ fontSize: 10.5, color: '#991B1B', fontWeight: 700 }}>
+                                  Camera: {m.device_last_camera_error}{camErrLabel ? ` (${camErrLabel})` : ''}
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
 

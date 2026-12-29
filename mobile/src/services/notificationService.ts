@@ -21,6 +21,8 @@ export interface InAppAlertPayload {
 
 type InAppAlertListener = (alert: InAppAlertPayload) => void;
 const listeners: Set<InAppAlertListener> = new Set();
+const recentLocalNotifKeys = new Map<string, number>();
+const LOCAL_DEDUPE_TTL_MS = 60 * 1000;
 
 export const NotificationService = {
   subscribe(listener: InAppAlertListener): () => void {
@@ -120,6 +122,25 @@ export const NotificationService = {
     channelId = 'ahtri_tasks',
     data: Record<string, any> = {}
   ): Promise<void> {
+    const key = String(
+      data?.dedupeKey ||
+        data?.scheduleKey ||
+        data?.notificationId ||
+        data?.id ||
+        `${data?.type || 'GEN'}::${data?.taskId || data?.leaveId || data?.version || ''}::${title}::${body}`
+    );
+    const nowMs = Date.now();
+    const prevMs = recentLocalNotifKeys.get(key);
+    if (prevMs && nowMs - prevMs < LOCAL_DEDUPE_TTL_MS) {
+      return;
+    }
+    recentLocalNotifKeys.set(key, nowMs);
+    if (recentLocalNotifKeys.size > 300) {
+      for (const [k, ts] of recentLocalNotifKeys.entries()) {
+        if (nowMs - ts > LOCAL_DEDUPE_TTL_MS) recentLocalNotifKeys.delete(k);
+      }
+    }
+
     try {
       await Notifications.scheduleNotificationAsync({
         content: {

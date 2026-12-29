@@ -14,6 +14,7 @@ import {
   AssignManagerDto,
   AssignTerritoryDto,
   UserFilterDto,
+  ReportDeviceHealthDto,
 } from './dto/users.dto';
 
 @Injectable()
@@ -525,6 +526,15 @@ export class UsersService {
     user.device_id = undefined;
     user.device_model = undefined;
     user.device_bound_at = undefined;
+    user.device_security_status = undefined;
+    user.device_security_flags = [];
+    user.device_developer_mode = false;
+    user.device_adb_enabled = false;
+    user.device_mock_gps = false;
+    user.device_rooted = false;
+    user.device_security_checked_at = undefined;
+    user.device_last_camera_error = undefined;
+    user.device_last_camera_error_at = undefined;
     user.requires_device_otp_on_login = true;
     user.logged_out = true;
 
@@ -549,11 +559,121 @@ export class UsersService {
       });
     }
 
+    await this.db.persistUserDeviceSecurity(user.id, {
+      device_security_status: null,
+      device_security_flags: [],
+      device_developer_mode: false,
+      device_adb_enabled: false,
+      device_mock_gps: false,
+      device_rooted: false,
+      device_security_checked_at: null,
+      device_last_camera_error: null,
+      device_last_camera_error_at: null,
+    });
+
     return {
       success: true,
       message: `Device binding successfully reset for ${user.name}. The user can now pair a new designated phone on their next login.`,
       user_id: id,
       previous_device: previousDevice,
+    };
+  }
+
+  async reportDeviceHealth(userId: string, dto: ReportDeviceHealthDto) {
+    const user = this.db.users.find((u) => u.id === userId && !u.deleted_at);
+    if (!user) {
+      throw new NotFoundException(`User with ID ${userId} not found`);
+    }
+
+    const now = new Date().toISOString();
+    const persistPayload: Record<string, any> = {};
+
+    const hasSecurityCheck =
+      dto.developer_mode !== undefined ||
+      dto.adb_enabled !== undefined ||
+      dto.is_mocked_gps !== undefined ||
+      dto.is_rooted !== undefined;
+
+    if (hasSecurityCheck) {
+      const devMode = Boolean(dto.developer_mode);
+      const adb = Boolean(dto.adb_enabled);
+      const mockGps = Boolean(dto.is_mocked_gps);
+      const rooted = Boolean(dto.is_rooted);
+
+      // Derive flags purely from authoritative boolean fields (ignore spoofed client flags array)
+      const flagSet = new Set<string>();
+      if (devMode) flagSet.add('DEVELOPER_MODE');
+      if (adb) flagSet.add('USB_DEBUGGING');
+      if (mockGps) flagSet.add('FAKE_GPS');
+      if (rooted) flagSet.add('ROOTED_DEVICE');
+      if (user.device_last_camera_error && !dto.clear_camera_error) flagSet.add('CAMERA_ERROR');
+
+      const computedStatus: 'VERIFIED' | 'WARNING' | 'CRITICAL' =
+        mockGps || rooted
+          ? 'CRITICAL'
+          : devMode || adb
+          ? 'WARNING'
+          : 'VERIFIED';
+
+      user.device_developer_mode = devMode;
+      user.device_adb_enabled = adb;
+      user.device_mock_gps = mockGps;
+      user.device_rooted = rooted;
+      user.device_security_flags = Array.from(flagSet);
+      user.device_security_status = computedStatus;
+      user.device_security_checked_at = dto.checked_at || now;
+
+      persistPayload.device_developer_mode = devMode;
+      persistPayload.device_adb_enabled = adb;
+      persistPayload.device_mock_gps = mockGps;
+      persistPayload.device_rooted = rooted;
+      persistPayload.device_security_flags = user.device_security_flags;
+      persistPayload.device_security_status = computedStatus;
+      persistPayload.device_security_checked_at = user.device_security_checked_at;
+    }
+
+    const hasCameraError = typeof dto.camera_error === 'string' && dto.camera_error.trim().length > 0;
+    if (dto.clear_camera_error && !hasCameraError) {
+      if (user.device_last_camera_error || user.device_security_flags?.includes('CAMERA_ERROR')) {
+        user.device_last_camera_error = undefined;
+        user.device_last_camera_error_at = undefined;
+        user.device_security_flags = (user.device_security_flags || []).filter((f) => f !== 'CAMERA_ERROR');
+        persistPayload.device_last_camera_error = null;
+        persistPayload.device_last_camera_error_at = null;
+        persistPayload.device_security_flags = user.device_security_flags;
+      }
+    } else if (hasCameraError) {
+      user.device_last_camera_error = dto.camera_error!.trim().slice(0, 500);
+      user.device_last_camera_error_at = dto.camera_error_at || now;
+      const flags = new Set(user.device_security_flags || []);
+      flags.add('CAMERA_ERROR');
+      user.device_security_flags = Array.from(flags);
+
+      persistPayload.device_last_camera_error = user.device_last_camera_error;
+      persistPayload.device_last_camera_error_at = user.device_last_camera_error_at;
+      persistPayload.device_security_flags = user.device_security_flags;
+    }
+
+    let deviceModelToPersist: string | undefined;
+    if (dto.device_model && dto.device_model.trim() && !user.device_model) {
+      user.device_model = dto.device_model.trim().slice(0, 160);
+      deviceModelToPersist = user.device_model;
+    }
+
+    if (Object.keys(persistPayload).length > 0 || deviceModelToPersist) {
+      this.db.persistToDisk();
+      if (Object.keys(persistPayload).length > 0) {
+        this.db.persistUserDeviceSecurity(user.id, persistPayload).catch(() => {});
+      }
+      if (deviceModelToPersist) {
+        this.db.persistUserDeviceModel(user.id, deviceModelToPersist).catch(() => {});
+      }
+    }
+
+    return {
+      ok: true,
+      device_security_status: user.device_security_status || 'VERIFIED',
+      device_security_flags: user.device_security_flags || [],
     };
   }
 }
