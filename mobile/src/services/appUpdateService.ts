@@ -36,14 +36,40 @@ export interface DownloadProgressPayload {
 
 export type UpdateProgressCallback = (progress: DownloadProgressPayload) => void;
 
-export const CURRENT_APP_VERSION =
+export function compareSemVer(v1: string, v2: string): number {
+  const p1 = (v1 || '0').replace(/[^0-9.]/g, '').split('.').map((x) => parseInt(x, 10) || 0);
+  const p2 = (v2 || '0').replace(/[^0-9.]/g, '').split('.').map((x) => parseInt(x, 10) || 0);
+  const maxLen = Math.max(p1.length, p2.length);
+
+  for (let i = 0; i < maxLen; i++) {
+    const num1 = p1[i] || 0;
+    const num2 = p2[i] || 0;
+    if (num1 > num2) return 1;
+    if (num1 < num2) return -1;
+  }
+  return 0;
+}
+
+export const BUNDLED_APP_VERSION = '1.0.72';
+export const BUNDLED_APP_VERSION_CODE = 73;
+
+const EXPO_CONFIG_VERSION =
   Constants.expoConfig?.version ||
   (Constants as any).manifest2?.extra?.expoClient?.version ||
-  '1.0.71';
+  '';
 
-export const CURRENT_APP_VERSION_CODE =
-  Constants.expoConfig?.android?.versionCode ||
-  72;
+const EXPO_CONFIG_VERSION_CODE =
+  Number(Constants.expoConfig?.android?.versionCode) || 0;
+
+export const CURRENT_APP_VERSION =
+  EXPO_CONFIG_VERSION && compareSemVer(EXPO_CONFIG_VERSION, BUNDLED_APP_VERSION) > 0
+    ? EXPO_CONFIG_VERSION
+    : BUNDLED_APP_VERSION;
+
+export const CURRENT_APP_VERSION_CODE = Math.max(
+  EXPO_CONFIG_VERSION_CODE,
+  BUNDLED_APP_VERSION_CODE,
+);
 
 const UPDATE_STORAGE_KEYS = {
   INSTALLED_VERSION: '@ahtri_installed_version',
@@ -76,20 +102,6 @@ export function isTrustedApkDownloadUrl(rawUrl: string): boolean {
   } catch {
     return false;
   }
-}
-
-export function compareSemVer(v1: string, v2: string): number {
-  const p1 = (v1 || '0').replace(/[^0-9.]/g, '').split('.').map((x) => parseInt(x, 10) || 0);
-  const p2 = (v2 || '0').replace(/[^0-9.]/g, '').split('.').map((x) => parseInt(x, 10) || 0);
-  const maxLen = Math.max(p1.length, p2.length);
-
-  for (let i = 0; i < maxLen; i++) {
-    const num1 = p1[i] || 0;
-    const num2 = p2[i] || 0;
-    if (num1 > num2) return 1;
-    if (num1 < num2) return -1;
-  }
-  return 0;
 }
 
 export const AppUpdateService = {
