@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { escapeHtml } from '../utils/htmlSanitizer';
 import L from 'leaflet';
 import {
@@ -22,10 +22,8 @@ import { getApiBaseUrl } from '../utils/apiHelper';
 import { MapLocationPickerModal } from '../components/MapLocationPickerModal';
 import { create3DMapPinHtml, PinCategory } from '../utils/mapPinGenerator';
 import {
-  getStoredSavedLocations,
   persistSavedLocations,
   deleteSavedLocation,
-  syncSavedLocationsWithBackend,
   getOperatingZones,
   TerritoryZone,
   calculateDistanceKm,
@@ -46,13 +44,21 @@ interface SavedLocationsViewProps {
   onLocationAcknowledge?: (id: string) => void;
 }
 
+interface BatchSummaryItem {
+  id: string;
+  batch_code: string;
+  name: string;
+  hq_id?: string;
+  hq_name?: string;
+  count: number;
+}
+
 export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
   onAssignTaskToLocation,
   targetLocationId,
   onClearTargetLocation,
   onLocationAcknowledge,
 }) => {
-  
   const [readLocationIds, setReadLocationIds] = useState<Set<string>>(() => {
     try {
       const stored = localStorage.getItem('ahtri_read_locations');
@@ -62,8 +68,7 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
     }
   });
 
-  
-  const [locations, setLocations] = useState<DoctorItem[]>(getStoredSavedLocations);
+  const [locations, setLocations] = useState<DoctorItem[]>([]);
   const [zones, setZones] = useState<TerritoryZone[]>(getOperatingZones);
   const [selectedZoneId, setSelectedZoneId] = useState<string>('all');
 
@@ -73,6 +78,15 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
   const [editingLocation, setEditingLocation] = useState<DoctorItem | null>(null);
   const [selectedLocation, setSelectedLocation] = useState<DoctorItem | null>(null);
   const [routeBatches, setRouteBatches] = useState<any[]>([]);
+  const [batchSummaries, setBatchSummaries] = useState<BatchSummaryItem[]>([]);
+  const [unassignedCount, setUnassignedCount] = useState<number>(0);
+  const [totalLocationsCount, setTotalLocationsCount] = useState<number>(0);
+  const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null);
+  const [isLoadingBatches, setIsLoadingBatches] = useState<boolean>(true);
+  const [isLoadingLocations, setIsLoadingLocations] = useState<boolean>(true);
+  const batchSummarySupportedRef = useRef<boolean>(false);
+  const locationsReqIdRef = useRef<number>(0);
+  const selectedBatchIdRef = useRef<string | null>(null);
 
   
   const isLocationUnread = (loc: DoctorItem) => {
@@ -154,65 +168,216 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
   };
 
   
-  useEffect(() => {
-    const apiUrl = getApiBaseUrl();
-    const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
-    fetch(`${apiUrl}/territories/route-batches`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => {
-        if (Array.isArray(data)) setRouteBatches(data);
-      })
-      .catch(() => {});
+  const handleSelectBatch = useCallback((batchId: string) => {
+    selectedBatchIdRef.current = batchId;
+    setSelectedBatchId(batchId);
+    setSelectedLocation(null);
+    setSelectedZoneId('all');
+    initialFitDoneRef.current = false;
   }, []);
 
-  const fetchLocations = async () => {
+  const loadBatchesAndSummary = useCallback(async (preserveSelection = true) => {
+    const apiUrl = getApiBaseUrl();
+    const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+
+    try {
+      const [batchesRes, summaryRes] = await Promise.all([
+        fetch(`${apiUrl}/territories/route-batches`, { headers }).catch(() => null),
+        fetch(`${apiUrl}/locations/batch-summary`, { headers }).catch(() => null),
+      ]);
+
+      const batchesArr: any[] = batchesRes && batchesRes.ok ? await batchesRes.json().catch(() => []) : [];
+      const validBatches = Array.isArray(batchesArr) ? batchesArr : [];
+      setRouteBatches(validBatches);
+
+      const summaryCountById = new Map<string, number>();
+      const summaryMetaById = new Map<string, any>();
+      let nextUnassigned = 0;
+      let explicitTotal: number | null = null;
+
+      if (summaryRes && summaryRes.ok) {
+        batchSummarySupportedRef.current = true;
+        const summaryData = await summaryRes.json().catch(() => null);
+        const list = Array.isArray(summaryData)
+          ? summaryData
+          : Array.isArray(summaryData?.batches)
+          ? summaryData.batches
+          : Array.isArray(summaryData?.summary)
+          ? summaryData.summary
+          : [];
+
+        list.forEach((item: any) => {
+          const itemId = item.batch_id || item.id;
+          const cnt = Number(item.count ?? item.location_count ?? item.locations_count ?? 0);
+          if (itemId === 'UNASSIGNED' || item.is_unassigned) {
+            nextUnassigned = cnt;
+          } else if (itemId) {
+            summaryCountById.set(String(itemId), cnt);
+            if (item.batch_code) summaryCountById.set(String(item.batch_code), cnt);
+            summaryMetaById.set(String(itemId), item);
+          }
+        });
+
+        if (summaryData && !Array.isArray(summaryData)) {
+          if (
+            summaryData.unassignedCount !== undefined ||
+            summaryData.unassigned_count !== undefined ||
+            summaryData.unassigned !== undefined
+          ) {
+            nextUnassigned = Number(
+              summaryData.unassignedCount ?? summaryData.unassigned_count ?? summaryData.unassigned ?? 0,
+            );
+          }
+          if (summaryData.total_count !== undefined || summaryData.total !== undefined) {
+            explicitTotal = Number(summaryData.total_count ?? summaryData.total ?? 0);
+          }
+        }
+      } else {
+        batchSummarySupportedRef.current = false;
+      }
+
+      const mergedMap = new Map<string, BatchSummaryItem>();
+      validBatches.forEach((b: any) => {
+        const countFromSummary = summaryCountById.get(b.id) ?? summaryCountById.get(b.batch_code);
+        const fallbackCount = Array.isArray(b.location_ids)
+          ? b.location_ids.length
+          : Number(b.locations_count ?? 0);
+        mergedMap.set(b.id, {
+          id: b.id,
+          batch_code: b.batch_code || b.code || 'BATCH',
+          name: b.name || b.batch_name || b.batch_code || 'Route Batch',
+          hq_id: b.hq_id,
+          hq_name: b.hq_name,
+          count: countFromSummary !== undefined ? countFromSummary : fallbackCount,
+        });
+      });
+
+      summaryMetaById.forEach((meta: any, id: string) => {
+        if (!mergedMap.has(id) && !validBatches.some((b: any) => b.batch_code === id)) {
+          mergedMap.set(id, {
+            id,
+            batch_code: meta.batch_code || 'BATCH',
+            name: meta.batch_name || meta.name || meta.batch_code || id,
+            hq_id: meta.hq_id,
+            hq_name: meta.hq_name,
+            count: Number(meta.count ?? meta.location_count ?? 0),
+          });
+        }
+      });
+
+      const mergedList = Array.from(mergedMap.values());
+      const sumBatchCounts = mergedList.reduce((acc, b) => acc + b.count, 0);
+      setBatchSummaries(mergedList);
+      setUnassignedCount(nextUnassigned);
+      setTotalLocationsCount(explicitTotal !== null ? explicitTotal : sumBatchCounts + nextUnassigned);
+
+      if (!preserveSelection || !selectedBatchIdRef.current) {
+        const firstWithLocations = mergedList.find((b) => b.count > 0);
+        const defaultBatch = firstWithLocations
+          ? firstWithLocations.id
+          : nextUnassigned > 0
+          ? 'UNASSIGNED'
+          : mergedList[0]?.id || 'UNASSIGNED';
+        selectedBatchIdRef.current = defaultBatch;
+        setSelectedBatchId(defaultBatch);
+      }
+    } catch {
+      if (!selectedBatchIdRef.current) {
+        selectedBatchIdRef.current = 'UNASSIGNED';
+        setSelectedBatchId('UNASSIGNED');
+      }
+    } finally {
+      setIsLoadingBatches(false);
+    }
+  }, []);
+
+  const fetchLocationsForBatch = useCallback(async (batchId: string, silent = false) => {
+    const reqId = ++locationsReqIdRef.current;
+    if (!silent) setIsLoadingLocations(true);
     try {
       const apiUrl = getApiBaseUrl();
       const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
-      const res = await fetch(`${apiUrl}/locations`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+
+      let url = `${apiUrl}/locations`;
+      if (batchId === 'UNASSIGNED') {
+        url = batchSummarySupportedRef.current
+          ? `${apiUrl}/locations?batch_id=UNASSIGNED`
+          : `${apiUrl}/locations`;
+      } else if (batchId !== 'ALL') {
+        url = `${apiUrl}/locations?batch_id=${encodeURIComponent(batchId)}`;
+      }
+
+      const res = await fetch(url, { headers });
+      if (reqId !== locationsReqIdRef.current) return;
       if (res.ok) {
-        const data: DoctorItem[] = await res.json();
-        if (Array.isArray(data)) {
+        const rawData: DoctorItem[] = await res.json();
+        if (reqId !== locationsReqIdRef.current) return;
+        if (Array.isArray(rawData)) {
+          let scopedData = rawData;
+          if (batchId === 'UNASSIGNED') {
+            scopedData = rawData.filter((l) => !l.batch_id && !l.batch_code);
+            if (!batchSummarySupportedRef.current) {
+              setUnassignedCount(scopedData.length);
+              setTotalLocationsCount(rawData.length);
+            }
+          }
+
           setLocations((prev) => {
-            if (prev.length === data.length) {
+            if (prev.length === scopedData.length) {
               const isIdentical = prev.every((p, idx) => {
-                const d = data[idx];
+                const d = scopedData[idx];
                 return (
                   d &&
                   p.id === d.id &&
                   p.is_new === d.is_new &&
                   p.visit_count === d.visit_count &&
                   p.name === d.name &&
-                  p.address === d.address
+                  p.address === d.address &&
+                  p.batch_id === d.batch_id
                 );
               });
               if (isIdentical) return prev;
             }
-            return data;
+            return scopedData;
           });
-          persistSavedLocations(data);
+
+          if (batchId === 'ALL') {
+            persistSavedLocations(scopedData);
+          }
         }
       }
     } catch {
       // Fallback to current state
+    } finally {
+      if (reqId === locationsReqIdRef.current) {
+        setIsLoadingLocations(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
-    const handleUpdate = (e: any) => {
-      if (e.detail && Array.isArray(e.detail)) {
-        setLocations(e.detail);
+    loadBatchesAndSummary(false);
+  }, [loadBatchesAndSummary]);
+
+  useEffect(() => {
+    if (!selectedBatchId) return;
+    fetchLocationsForBatch(selectedBatchId, false);
+  }, [selectedBatchId, fetchLocationsForBatch]);
+
+  useEffect(() => {
+    const handleBatchOrLocationSync = () => {
+      loadBatchesAndSummary(true);
+      if (selectedBatchIdRef.current) {
+        fetchLocationsForBatch(selectedBatchIdRef.current, true);
       }
     };
-    window.addEventListener('ahtri_locations_updated', handleUpdate);
-    fetchLocations();
+    window.addEventListener('ahtri_batch_updated', handleBatchOrLocationSync);
     const interval = setInterval(() => {
-      if (!document.hidden) {
-        fetchLocations();
+      if (!document.hidden && selectedBatchIdRef.current) {
+        loadBatchesAndSummary(true);
+        fetchLocationsForBatch(selectedBatchIdRef.current, true);
       }
     }, 20000);
 
@@ -224,13 +389,13 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
     window.addEventListener('storage', handleHqSync);
 
     return () => {
-      window.removeEventListener('ahtri_locations_updated', handleUpdate);
+      window.removeEventListener('ahtri_batch_updated', handleBatchOrLocationSync);
       window.removeEventListener('ahtri_hq_updated', handleHqSync);
       window.removeEventListener('ahtri_areas_updated', handleHqSync);
       window.removeEventListener('storage', handleHqSync);
       clearInterval(interval);
     };
-  }, []);
+  }, [loadBatchesAndSummary, fetchLocationsForBatch]);
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -421,8 +586,7 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
     setTimeout(() => mapInstanceRef.current?.invalidateSize(), 80);
     setTimeout(() => {
       mapInstanceRef.current?.invalidateSize();
-      
-      if (!initialFitDoneRef.current) {
+      if (!initialFitDoneRef.current && filteredLocations.length > 0) {
         fitAllMarkers();
         initialFitDoneRef.current = true;
       }
@@ -430,7 +594,6 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
     setTimeout(() => mapInstanceRef.current?.invalidateSize(), 600);
   }, [locations, selectedCategory, searchQuery, readLocationIds, selectedZoneId]);
 
-  
   useEffect(() => {
     if (!targetLocationId || targetLocationId === lastTargetIdRef.current) return;
 
@@ -445,8 +608,34 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
       if (onClearTargetLocation) {
         onClearTargetLocation();
       }
+      return;
     }
-  }, [targetLocationId, locations]);
+
+    // If the targeted notification location belongs to a different batch, locate and switch to its batch
+    let cancelled = false;
+    const locateAcrossBatches = async () => {
+      try {
+        const apiUrl = getApiBaseUrl();
+        const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
+        const res = await fetch(`${apiUrl}/locations`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!res.ok || cancelled) return;
+        const allLocs: DoctorItem[] = await res.json();
+        const found = Array.isArray(allLocs) ? allLocs.find((l) => l.id === targetLocationId) : undefined;
+        if (found && !cancelled) {
+          const targetBatch = found.batch_id || 'UNASSIGNED';
+          if (selectedBatchIdRef.current !== targetBatch) {
+            handleSelectBatch(targetBatch);
+          }
+        }
+      } catch {}
+    };
+    locateAcrossBatches();
+    return () => {
+      cancelled = true;
+    };
+  }, [targetLocationId, locations, handleSelectBatch]);
 
   
   useEffect(() => {
@@ -470,9 +659,9 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
       confirmText: 'Delete Location',
       cancelText: 'Cancel',
       onConfirm: async () => {
-        // 1. Immediately delete locally and persist
-        const next = deleteSavedLocation(id);
-        setLocations(next);
+        // 1. Immediately delete locally and update active list
+        deleteSavedLocation(id);
+        setLocations((prev) => prev.filter((l) => l.id !== id));
         if (selectedLocation?.id === id) {
           setSelectedLocation(null);
         }
@@ -484,7 +673,11 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
 
           // 2. Perform backend delete without triggering full-app reloads
           await fetch(`${apiUrl}/locations/${id}`, { method: 'DELETE', headers });
-          window.dispatchEvent(new CustomEvent('ahtri_locations_updated', { detail: next }));
+          await loadBatchesAndSummary(true);
+          if (selectedBatchIdRef.current) {
+            await fetchLocationsForBatch(selectedBatchIdRef.current, true);
+          }
+          window.dispatchEvent(new CustomEvent('ahtri_batch_updated'));
         } catch (err) {
           console.warn('Backend delete location warning:', err);
         }
@@ -501,9 +694,9 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
   
   const handleSaveLocation = async (locData: any) => {
     const apiUrl = getApiBaseUrl();
+    const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
 
     if (locData.id) {
-      
       const updatedList = locations.map((l) =>
         l.id === locData.id
           ? {
@@ -523,13 +716,11 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
           : l,
       );
       setLocations(updatedList);
-      persistSavedLocations(updatedList);
       setSelectedLocation(updatedList.find((l) => l.id === locData.id) || null);
       setEditingLocation(null);
 
       try {
-        const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
-        await fetch(`${apiUrl}/locations/${locData.id}`, {
+        const res = await fetch(`${apiUrl}/locations/${locData.id}`, {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
@@ -549,10 +740,18 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
             batch_name: locData.batch_name ?? '',
           }),
         });
+        const savedLoc = res.ok ? await res.json().catch(() => null) : null;
+        const targetBatch = savedLoc?.batch_id || locData.batch_id || 'UNASSIGNED';
+
+        await loadBatchesAndSummary(true);
+        if (selectedBatchIdRef.current && selectedBatchIdRef.current !== 'ALL' && targetBatch !== selectedBatchIdRef.current) {
+          handleSelectBatch(targetBatch);
+        } else if (selectedBatchIdRef.current) {
+          await fetchLocationsForBatch(selectedBatchIdRef.current, true);
+        }
         window.dispatchEvent(new CustomEvent('ahtri_data_updated', { detail: { type: 'LOCATION_UPDATED' } }));
         window.dispatchEvent(new CustomEvent('ahtri_batch_updated'));
         window.dispatchEvent(new CustomEvent('ahtri_tp_updated'));
-        fetchLocations();
       } catch {}
       return;
     }
@@ -582,13 +781,11 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
 
     const nextLocations = [created, ...locations];
     setLocations(nextLocations);
-    persistSavedLocations(nextLocations);
     setSelectedLocation(created);
     mapInstanceRef.current?.setView([created.latitude, created.longitude], 15);
 
     try {
-      const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
-      await fetch(`${apiUrl}/locations`, {
+      const res = await fetch(`${apiUrl}/locations`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -608,10 +805,18 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
           mr_name: 'System Admin (Owner)',
         }),
       });
+      const savedLoc = res.ok ? await res.json().catch(() => null) : null;
+      const targetBatch = savedLoc?.batch_id || locData.batch_id || 'UNASSIGNED';
+
+      await loadBatchesAndSummary(true);
+      if (selectedBatchIdRef.current && selectedBatchIdRef.current !== 'ALL' && targetBatch !== selectedBatchIdRef.current) {
+        handleSelectBatch(targetBatch);
+      } else if (selectedBatchIdRef.current) {
+        await fetchLocationsForBatch(selectedBatchIdRef.current, true);
+      }
       window.dispatchEvent(new CustomEvent('ahtri_data_updated', { detail: { type: 'LOCATION_CREATED' } }));
       window.dispatchEvent(new CustomEvent('ahtri_batch_updated'));
       window.dispatchEvent(new CustomEvent('ahtri_tp_updated'));
-      fetchLocations();
     } catch {
       // Local state already updated
     }
@@ -664,6 +869,207 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
         >
           <Plus size={16} /> Mark New Location on Map
         </button>
+      </div>
+
+      {/* Route Batch Lazy-Load Selector Bar */}
+      <div
+        style={{
+          background: '#FFFFFF',
+          borderBottom: '1px solid #E2E8F0',
+          padding: '10px 20px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '8px',
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flex: '1 1 280px' }}>
+            <label
+              htmlFor="saved-locations-batch-select"
+              style={{
+                fontSize: '11.5px',
+                fontWeight: 800,
+                color: '#1A3C6E',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <Layers size={14} color="#0F8B5A" />
+              Select Route Batch:
+            </label>
+            <select
+              id="saved-locations-batch-select"
+              value={selectedBatchId || ''}
+              onChange={(e) => handleSelectBatch(e.target.value)}
+              disabled={isLoadingBatches}
+              style={{
+                minWidth: '220px',
+                maxWidth: '360px',
+                flex: '1 1 220px',
+                padding: '6px 10px',
+                borderRadius: '6px',
+                border: '1.5px solid #CBD5E1',
+                background: '#F8FAFC',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                color: '#0F172A',
+                cursor: 'pointer',
+              }}
+            >
+              {batchSummaries.map((b) => (
+                <option key={b.id} value={b.id}>
+                  [{b.batch_code}] {b.name} ({b.count})
+                </option>
+              ))}
+              <option value="UNASSIGNED">Unassigned ({unassignedCount})</option>
+              <option value="ALL">All Locations ({totalLocationsCount}) — Heavy Fallback</option>
+            </select>
+          </div>
+
+          <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#64748B', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            {isLoadingLocations ? (
+              <span style={{ color: '#0369A1', fontWeight: 700 }}>Loading batch locations...</span>
+            ) : (
+              <span>
+                Loaded <strong>{locations.length}</strong> location{locations.length === 1 ? '' : 's'} for{' '}
+                <strong>
+                  {selectedBatchId === 'ALL'
+                    ? 'All Locations'
+                    : selectedBatchId === 'UNASSIGNED'
+                    ? 'Unassigned'
+                    : batchSummaries.find((b) => b.id === selectedBatchId)?.name || 'Selected Batch'}
+                </strong>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Clickable Batch Pills */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflowX: 'auto', paddingBottom: '2px' }}>
+          {batchSummaries.map((b) => {
+            const active = selectedBatchId === b.id;
+            return (
+              <button
+                key={`pill-${b.id}`}
+                type="button"
+                onClick={() => handleSelectBatch(b.id)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '5px 10px',
+                  borderRadius: '8px',
+                  border: active ? '2px solid #0F8B5A' : '1px solid #CBD5E1',
+                  background: active ? '#F0FDF4' : '#FFFFFF',
+                  color: active ? '#065F46' : '#334155',
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                }}
+              >
+                <span
+                  style={{
+                    background: active ? '#0F8B5A' : '#E2E8F0',
+                    color: active ? '#FFFFFF' : '#334155',
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                    fontSize: '10px',
+                    fontWeight: 800,
+                  }}
+                >
+                  {b.batch_code}
+                </span>
+                <span>{b.name}</span>
+                <span
+                  style={{
+                    background: active ? '#DCFCE7' : '#F1F5F9',
+                    color: active ? '#15803D' : '#64748B',
+                    padding: '1px 6px',
+                    borderRadius: '10px',
+                    fontSize: '10.5px',
+                    fontWeight: 800,
+                  }}
+                >
+                  {b.count}
+                </span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => handleSelectBatch('UNASSIGNED')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '5px 10px',
+              borderRadius: '8px',
+              border: selectedBatchId === 'UNASSIGNED' ? '2px solid #D97706' : '1px solid #CBD5E1',
+              background: selectedBatchId === 'UNASSIGNED' ? '#FEF3C7' : '#FFFFFF',
+              color: selectedBatchId === 'UNASSIGNED' ? '#92400E' : '#475569',
+              fontSize: '11.5px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+          >
+            <span>Unassigned</span>
+            <span
+              style={{
+                background: selectedBatchId === 'UNASSIGNED' ? '#F59E0B' : '#F1F5F9',
+                color: selectedBatchId === 'UNASSIGNED' ? '#FFFFFF' : '#64748B',
+                padding: '1px 6px',
+                borderRadius: '10px',
+                fontSize: '10.5px',
+                fontWeight: 800,
+              }}
+            >
+              {unassignedCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectBatch('ALL')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '5px 10px',
+              borderRadius: '8px',
+              border: selectedBatchId === 'ALL' ? '2px solid #1A3C6E' : '1px dashed #94A3B8',
+              background: selectedBatchId === 'ALL' ? '#EFF6FF' : '#F8FAFC',
+              color: selectedBatchId === 'ALL' ? '#1A3C6E' : '#64748B',
+              fontSize: '11px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+            title="Fallback: loads all punched locations across every batch"
+          >
+            <span>All Locations</span>
+            <span
+              style={{
+                background: selectedBatchId === 'ALL' ? '#1A3C6E' : '#E2E8F0',
+                color: selectedBatchId === 'ALL' ? '#FFFFFF' : '#475569',
+                padding: '1px 6px',
+                borderRadius: '10px',
+                fontSize: '10px',
+                fontWeight: 800,
+              }}
+            >
+              {totalLocationsCount}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* Territory Zone Selector Chips Bar */}
@@ -919,9 +1325,15 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
 
           {/* List Cards */}
           <div className="saved-locations-cards-scroll">
-            {filteredLocations.length === 0 ? (
+            {isLoadingLocations && locations.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '40px 10px', color: '#64748B', fontSize: '13px' }}>
-                No locations match your search.
+                Loading locations for selected batch...
+              </div>
+            ) : filteredLocations.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '40px 10px', color: '#64748B', fontSize: '13px' }}>
+                {locations.length === 0
+                  ? 'No locations found in this route batch.'
+                  : 'No locations match your search.'}
               </div>
             ) : (
               filteredLocations.map((loc) => {
@@ -1243,7 +1655,7 @@ export const SavedLocationsView: React.FC<SavedLocationsViewProps> = ({
         onSaveLocation={handleSaveLocation}
         onAssignTaskHere={(loc) => {
           handleSaveLocation(loc);
-          onAssignTaskToLocation(loc);
+          onAssignTaskToLocation?.(loc);
         }}
       />
     </div>

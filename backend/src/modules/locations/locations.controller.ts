@@ -36,6 +36,12 @@ export class LocationsController {
     return this.locationsService.getRecentUnreadLocations();
   }
 
+  @Get('batch-summary')
+  async getBatchSummary(@Req() req: any) {
+    const user = req.user || null;
+    return this.locationsService.getBatchSummary(user);
+  }
+
   @Post()
   @Roles('SUPER_ADMIN', 'ADMIN', 'MANAGER', 'MR')
   @HttpCode(HttpStatus.CREATED)

@@ -35,7 +35,11 @@ function getLocalDateString(d: Date = new Date()): string {
 export function normalizeToIsoDate(dStr: string): string {
   if (!dStr) return '';
   const trimmed = dStr.trim();
-  const parts = trimmed.split(/[-/]/);
+  const dateOnly =
+    trimmed.includes('T') && /^\d{4}[-/]\d{1,2}[-/]\d{1,2}T/.test(trimmed)
+      ? trimmed.split('T')[0]
+      : trimmed;
+  const parts = dateOnly.split(/[-/]/);
   if (parts.length === 3) {
     if (parts[0].length === 4) {
       // YYYY-MM-DD
@@ -45,7 +49,7 @@ export function normalizeToIsoDate(dStr: string): string {
       return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
     }
   }
-  return trimmed;
+  return dateOnly;
 }
 
 export const MR_SUSPENDED_VISIBILITY_DAYS = 4;
@@ -255,6 +259,7 @@ export class TasksService {
   async getMyTasks(mrId: string, date?: string) {
     this.checkAndSuspendOverdueTasks();
     const nowMs = Date.now();
+    const dateIso = date ? normalizeToIsoDate(date) : '';
     return this.db.tasks
       .filter(
         (t) =>
@@ -264,7 +269,7 @@ export class TasksService {
           !this.isOrphanedTpTask(t) &&
           !isSuspendedBeyondMrWindow(t, nowMs),
       )
-      .filter((t) => (date ? t.date === date : true))
+      .filter((t) => (dateIso ? normalizeToIsoDate(t.date) === dateIso : true))
       .sort((a, b) => {
         if (a.sequence_order !== undefined && b.sequence_order !== undefined) {
           return a.sequence_order - b.sequence_order;
@@ -890,18 +895,46 @@ export class TasksService {
 
   async getAdminTasks(
     filter: { mr_id?: string; status?: string; startDate?: string; endDate?: string },
-    options?: { excludeStaleSuspended?: boolean },
+    options?: { excludeStaleSuspended?: boolean; includeSuspendedAt?: boolean },
   ) {
     this.checkAndSuspendOverdueTasks();
     const nowMs = Date.now();
     const excludeStale = Boolean(options?.excludeStaleSuspended);
+    const includeSuspendedAt = Boolean(options?.includeSuspendedAt);
+    const mrIdFilter = filter.mr_id?.trim();
+    const statusFilter = filter.status?.trim();
+    const startIso = filter.startDate ? normalizeToIsoDate(filter.startDate) : '';
+    const endIso = filter.endDate ? normalizeToIsoDate(filter.endDate) : '';
+
+    const inIsoRange = (isoDate: string): boolean => {
+      if (!isoDate) return false;
+      if (startIso && isoDate < startIso) return false;
+      if (endIso && isoDate > endIso) return false;
+      return true;
+    };
+
     return this.db.tasks
-      .filter((t) => !t.deleted_at && (filter.status === 'CANCELLED' || !isCancelledStatus(t.status)) && !this.isOrphanedTpTask(t))
+      .filter(
+        (t) =>
+          !t.deleted_at &&
+          (statusFilter === 'CANCELLED' || !isCancelledStatus(t.status)) &&
+          !this.isOrphanedTpTask(t),
+      )
       .filter((t) => (excludeStale ? !isSuspendedBeyondMrWindow(t, nowMs) : true))
-      .filter((t) => (filter.mr_id ? t.assigned_mr_id === filter.mr_id : true))
-      .filter((t) => (filter.status ? t.status === filter.status : true))
-      .filter((t) => (filter.startDate ? t.date >= filter.startDate : true))
-      .filter((t) => (filter.endDate ? t.date <= filter.endDate : true))
+      .filter((t) => (mrIdFilter && mrIdFilter !== 'ALL' ? t.assigned_mr_id === mrIdFilter : true))
+      .filter((t) => (statusFilter && statusFilter !== 'ALL' ? t.status === statusFilter : true))
+      .filter((t) => {
+        if (!startIso && !endIso) return true;
+        const taskDateIso = normalizeToIsoDate(t.date);
+        if (includeSuspendedAt && t.status === 'SUSPENDED' && t.suspended_at) {
+          const suspendedParsed = new Date(t.suspended_at);
+          const suspendedDateIso = !Number.isNaN(suspendedParsed.getTime())
+            ? getLocalDateString(suspendedParsed)
+            : normalizeToIsoDate(t.suspended_at);
+          return inIsoRange(taskDateIso) || inIsoRange(suspendedDateIso);
+        }
+        return inIsoRange(taskDateIso);
+      })
       .map((t) => {
         const mr = this.db.users.find((u) => u.id === t.assigned_mr_id);
         const hq = mr ? this.db.findHeadquarter(mr.hq_id || mr.hq_name || '') : undefined;

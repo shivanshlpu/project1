@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -8,10 +8,14 @@ import {
   ScrollView,
   Alert,
   ActivityIndicator,
+  Modal,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ApiConfig } from '../services/apiConfig';
 import { InteractiveMapPicker } from '../components/InteractiveMapPicker';
+import { createRequestGuard } from '../components/inAppCameraUtils';
 import { PinCategory } from '../utils/mapPinGenerator';
+import { toApiDateYYYYMMDD } from '../utils/dateFormatter';
 
 export interface Doctor {
   id: string;
@@ -37,6 +41,15 @@ export interface Doctor {
   created_by_name?: string;
   created_by_role?: string;
   category?: PinCategory;
+  created_at?: string;
+  today_status?: 'VISITED' | 'SCHEDULED' | 'MARKED_TODAY';
+}
+
+export interface BatchSummaryEntry {
+  batch_id: string;
+  batch_code: string;
+  batch_name: string;
+  count: number;
 }
 
 interface DoctorDirectoryScreenProps {
@@ -48,107 +61,488 @@ interface DoctorDirectoryScreenProps {
   };
 }
 
+function getTodayIsoDate(d: Date = new Date()): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function mapLocationToDoctor(l: any): Doctor {
+  return {
+    id: l.id,
+    name: l.doctor_name || l.name || l.clinic || 'Registered Practice',
+    qualification:
+      l.qualification ||
+      (l.category === 'STOCKAGE' ? 'Storage Facility / Depot' : 'Registered Practice'),
+    specialization:
+      l.specialization ||
+      (l.category === 'HOSPITAL'
+        ? 'Hospital Facility'
+        : l.category === 'PHARMACY'
+        ? 'Chemist / Pharmacy'
+        : 'General Practice'),
+    class: l.class || 'A',
+    potential_score: l.potential_score || 85,
+    clinic: l.clinic || l.name || l.doctor_name || 'Clinic',
+    address: l.address || '',
+    area_name: l.area_name || 'Territory',
+    phone: l.phone || 'N/A',
+    latitude: typeof l.latitude === 'number' || l.latitude ? Number(l.latitude) : undefined,
+    longitude: typeof l.longitude === 'number' || l.longitude ? Number(l.longitude) : undefined,
+    visit_count: l.visit_count || 0,
+    assigned_mr_id: l.assigned_mr_id || l.created_by,
+    assigned_mr_name: l.assigned_mr_name || l.created_by_name,
+    created_by: l.created_by,
+    created_by_name: l.created_by_name,
+    category: l.category || 'CLINIC',
+    batch_id: l.batch_id || undefined,
+    batch_code: l.batch_code || undefined,
+    batch_name: l.batch_name || undefined,
+    created_at: l.created_at,
+  };
+}
+
+function normalizeBatchSummary(
+  rawSummary: any,
+  batches: any[],
+): { items: BatchSummaryEntry[]; unassignedCount: number } {
+  const countByKey = new Map<string, number>();
+  let unassignedCount = 0;
+
+  const extractList = (arr: any[]) => {
+    arr.forEach((item: any) => {
+      if (!item) return;
+      const rawId = item.batch_id ?? item.id ?? '';
+      const rawCode = item.batch_code ?? '';
+      const count = Number(item.count ?? item.locations_count ?? item.location_count ?? 0) || 0;
+      if (
+        String(rawId).toUpperCase() === 'UNASSIGNED' ||
+        rawId === '' ||
+        rawId === null ||
+        String(rawCode).toUpperCase() === 'UNASSIGNED'
+      ) {
+        unassignedCount = count;
+      } else {
+        countByKey.set(String(rawId), count);
+        if (rawCode) countByKey.set(String(rawCode).toLowerCase(), count);
+      }
+    });
+  };
+
+  if (Array.isArray(rawSummary)) {
+    extractList(rawSummary);
+  } else if (rawSummary && typeof rawSummary === 'object') {
+    if (Array.isArray(rawSummary.batches)) extractList(rawSummary.batches);
+    else if (Array.isArray(rawSummary.summary)) extractList(rawSummary.summary);
+    else if (Array.isArray(rawSummary.items)) extractList(rawSummary.items);
+    const explicitUnassigned =
+      rawSummary.unassigned_count ?? rawSummary.unassignedCount ?? rawSummary.unassigned;
+    if (explicitUnassigned !== undefined && explicitUnassigned !== null) {
+      unassignedCount = Number(explicitUnassigned) || 0;
+    }
+  }
+
+  const items: BatchSummaryEntry[] = [];
+  const seenIds = new Set<string>();
+
+  (batches || []).forEach((b: any) => {
+    if (!b || !b.id) return;
+    seenIds.add(b.id);
+    const code = b.batch_code || b.id;
+    const matchedCount =
+      countByKey.get(b.id) ??
+      (code ? countByKey.get(String(code).toLowerCase()) : undefined) ??
+      (Array.isArray(b.location_ids) ? b.location_ids.length : b.locations_count ?? 0);
+    items.push({
+      batch_id: b.id,
+      batch_code: code,
+      batch_name: b.name || code,
+      count: Number(matchedCount) || 0,
+    });
+  });
+
+  // Include any extra summary batches not present in routeBatches
+  const rawArr = Array.isArray(rawSummary)
+    ? rawSummary
+    : Array.isArray(rawSummary?.batches)
+    ? rawSummary.batches
+    : Array.isArray(rawSummary?.summary)
+    ? rawSummary.summary
+    : Array.isArray(rawSummary?.items)
+    ? rawSummary.items
+    : [];
+
+  rawArr.forEach((item: any) => {
+    const bid = item?.batch_id ?? item?.id;
+    if (!bid || String(bid).toUpperCase() === 'UNASSIGNED' || seenIds.has(bid)) return;
+    seenIds.add(bid);
+    items.push({
+      batch_id: bid,
+      batch_code: item.batch_code || bid,
+      batch_name: item.batch_name || item.name || item.batch_code || bid,
+      count: Number(item.count ?? item.locations_count ?? item.location_count ?? 0) || 0,
+    });
+  });
+
+  return { items, unassignedCount };
+}
+
 export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
   currentUser = { id: 'usr-mr-02', name: 'Aman Rathore', role: 'MR' },
 }) => {
-  const [doctors, setDoctors] = useState<Doctor[]>([]);
+  const todayIso = getTodayIsoDate();
   const [routeBatches, setRouteBatches] = useState<any[]>([]);
+  const [batchSummary, setBatchSummary] = useState<BatchSummaryEntry[]>([]);
+  const [unassignedCount, setUnassignedCount] = useState<number>(0);
 
-  const [filterMode, setFilterMode] = useState<'assigned' | 'all'>('assigned');
+  const [activityScope, setActivityScope] = useState<'today' | 'all'>('today');
+  const [selectedBatchId, setSelectedBatchId] = useState<string>('');
+  const [batchDoctors, setBatchDoctors] = useState<Doctor[]>([]);
+  const [todayTasks, setTodayTasks] = useState<any[]>([]);
+  const [todayMarkedDoctors, setTodayMarkedDoctors] = useState<Doctor[]>([]);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingBatch, setIsLoadingBatch] = useState(false);
+  const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
-  
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [targetDoctorForMap, setTargetDoctorForMap] = useState<Doctor | null>(null);
+  const routeBatchesRef = React.useRef<any[]>([]);
+  const batchReqGuardRef = React.useRef(createRequestGuard());
 
-  
-  const loadDoctors = async () => {
+  const userId = currentUser.id;
+  const BATCH_SUMMARY_CACHE_KEY = `@ahtri_batch_summary_${userId}`;
+  const ROUTE_BATCHES_CACHE_KEY = `@ahtri_route_batches_${userId}`;
+  const TODAY_DOCTORS_CACHE_KEY = `@ahtri_today_doctors_${userId}_${todayIso}`;
+  const getBatchCacheKey = (batchId: string) => `@ahtri_batch_locations_${userId}_${batchId}`;
+
+  const persistBatchSummaryCache = useCallback(
+    (items: BatchSummaryEntry[], unassigned: number) => {
+      AsyncStorage.setItem(
+        BATCH_SUMMARY_CACHE_KEY,
+        JSON.stringify({ batches: items, unassigned_count: unassigned }),
+      ).catch(() => {});
+    },
+    [BATCH_SUMMARY_CACHE_KEY],
+  );
+
+  const loadBatchLocations = useCallback(
+    async (batchId: string) => {
+      if (!batchId) {
+        batchReqGuardRef.current.invalidate();
+        setBatchDoctors([]);
+        setIsLoadingBatch(false);
+        return;
+      }
+      const reqId = batchReqGuardRef.current.next();
+      setIsLoadingBatch(true);
+
+      // Hydrate cached batch locations immediately for fast offline/instant feedback
+      try {
+        const cachedRaw = await AsyncStorage.getItem(getBatchCacheKey(batchId));
+        if (!batchReqGuardRef.current.isCurrent(reqId)) return;
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (Array.isArray(parsed)) {
+            setBatchDoctors(parsed);
+          }
+        }
+      } catch {}
+
+      try {
+        const res = await ApiConfig.authorizedFetch(
+          `/locations?batch_id=${encodeURIComponent(batchId)}`,
+          { method: 'GET' },
+          { overrideUserId: userId },
+        );
+        if (!batchReqGuardRef.current.isCurrent(reqId)) return;
+        if (res.ok) {
+          const locList = await res.json().catch(() => []);
+          if (!batchReqGuardRef.current.isCurrent(reqId)) return;
+          if (Array.isArray(locList)) {
+            // Trust backend /locations?batch_id=UNASSIGNED (authoritative routeBatches + batch_id resolution)
+            const normalized =
+              batchId === 'UNASSIGNED'
+                ? locList.filter((l: any) => !l.batch_id && !l.batch_code)
+                : locList;
+            const mapped = normalized.map(mapLocationToDoctor);
+            setBatchDoctors(mapped);
+            setSyncNotice(null);
+            AsyncStorage.setItem(getBatchCacheKey(batchId), JSON.stringify(mapped)).catch(() => {});
+
+            // Reconcile this batch's count in batchSummary cleanly
+            if (batchId === 'UNASSIGNED') {
+              setUnassignedCount(mapped.length);
+            } else {
+              setBatchSummary((prev) =>
+                prev.map((item) =>
+                  item.batch_id === batchId ? { ...item, count: mapped.length } : item,
+                ),
+              );
+            }
+          }
+        } else {
+          setSyncNotice('Offline or server unreachable — showing cached batch locations.');
+        }
+      } catch {
+        if (!batchReqGuardRef.current.isCurrent(reqId)) return;
+        setSyncNotice('Offline — showing cached batch locations.');
+      } finally {
+        if (batchReqGuardRef.current.isCurrent(reqId)) {
+          setIsLoadingBatch(false);
+        }
+      }
+    },
+    [userId],
+  );
+
+  const refreshBatchSummaryOnly = useCallback(
+    async (batchesOverride?: any[]) => {
+      try {
+        const sumRes = await ApiConfig.authorizedFetch(
+          '/locations/batch-summary',
+          { method: 'GET' },
+          { overrideUserId: userId },
+        );
+        if (sumRes.ok) {
+          const sumData = await sumRes.json().catch(() => null);
+          if (sumData) {
+            const normalized = normalizeBatchSummary(sumData, batchesOverride || routeBatches);
+            setBatchSummary(normalized.items);
+            setUnassignedCount(normalized.unassignedCount);
+            persistBatchSummaryCache(normalized.items, normalized.unassignedCount);
+            return normalized;
+          }
+        }
+      } catch {}
+      return null;
+    },
+    [userId, routeBatches, persistBatchSummaryCache],
+  );
+
+  const loadInitialDirectory = useCallback(async () => {
     setIsLoading(true);
-    try {
-      const baseUrl = await ApiConfig.getBaseUrl();
-      const headers = await ApiConfig.getAuthHeaders();
+    setSyncNotice(null);
 
-      // Fetch both /doctors and /locations to ensure 100% data visibility
-      const [docsRes, locsRes] = await Promise.all([
-        fetch(`${baseUrl}/doctors`, { headers }).catch(() => null),
-        fetch(`${baseUrl}/locations`, { headers }).catch(() => null),
+    // 1. Hydrate local caches first for zero-wait offline compatibility
+    try {
+      const [rawBatches, rawSummary, rawTodayDocs, rawTasks] = await Promise.all([
+        AsyncStorage.getItem(ROUTE_BATCHES_CACHE_KEY),
+        AsyncStorage.getItem(BATCH_SUMMARY_CACHE_KEY),
+        AsyncStorage.getItem(TODAY_DOCTORS_CACHE_KEY),
+        AsyncStorage.getItem(`@ahtri_all_tasks_cache_${userId}`),
+      ]);
+      if (rawBatches) {
+        const parsedBatches = JSON.parse(rawBatches);
+        if (Array.isArray(parsedBatches)) setRouteBatches(parsedBatches);
+      }
+      if (rawSummary) {
+        const parsedSum = JSON.parse(rawSummary);
+        if (parsedSum?.batches) {
+          setBatchSummary(parsedSum.batches);
+          setUnassignedCount(Number(parsedSum.unassigned_count) || 0);
+        }
+      }
+      if (rawTodayDocs) {
+        const parsedToday = JSON.parse(rawTodayDocs);
+        if (Array.isArray(parsedToday)) setTodayMarkedDoctors(parsedToday);
+      }
+      if (rawTasks) {
+        const parsedTasks = JSON.parse(rawTasks);
+        if (Array.isArray(parsedTasks)) {
+          setTodayTasks(
+            parsedTasks.filter((t: any) => toApiDateYYYYMMDD(t.date) === todayIso),
+          );
+        }
+      }
+    } catch {}
+
+    // 2. Fetch ONLY lightweight metadata (/territories/route-batches, /locations/batch-summary, /tasks/my?date=today)
+    // Never performs an unconditional all-time /locations dump on mount!
+    try {
+      const [batchesRes, summaryRes, tasksRes] = await Promise.all([
+        ApiConfig.authorizedFetch('/territories/route-batches', { method: 'GET' }, { overrideUserId: userId }).catch(() => null),
+        ApiConfig.authorizedFetch('/locations/batch-summary', { method: 'GET' }, { overrideUserId: userId }).catch(() => null),
+        ApiConfig.authorizedFetch(`/tasks/my?date=${encodeURIComponent(todayIso)}`, { method: 'GET' }, { overrideUserId: userId }).catch(() => null),
       ]);
 
-      const docMap = new Map<string, Doctor>();
-
-      if (docsRes && docsRes.ok) {
-        const docList = await docsRes.json().catch(() => []);
-        if (Array.isArray(docList)) {
-          docList.forEach((d: Doctor) => {
-            if (d && d.id) docMap.set(d.id, d);
-          });
+      let latestBatches = routeBatchesRef.current;
+      if (batchesRes && batchesRes.ok) {
+        const bData = await batchesRes.json().catch(() => []);
+        if (Array.isArray(bData)) {
+          latestBatches = bData;
+          routeBatchesRef.current = bData;
+          setRouteBatches(bData);
+          AsyncStorage.setItem(ROUTE_BATCHES_CACHE_KEY, JSON.stringify(bData)).catch(() => {});
         }
       }
 
-      if (locsRes && locsRes.ok) {
-        const locList = await locsRes.json().catch(() => []);
-        if (Array.isArray(locList)) {
-          locList.forEach((l: any) => {
-            if (l && l.id && !docMap.has(l.id)) {
-              docMap.set(l.id, {
-                id: l.id,
-                name: l.doctor_name || l.name || l.clinic,
-                qualification: l.qualification || (l.category === 'STOCKAGE' ? 'Storage Facility / Depot' : 'Registered Practice'),
-                specialization: l.specialization || (l.category === 'HOSPITAL' ? 'Hospital Facility' : l.category === 'PHARMACY' ? 'Chemist / Pharmacy' : 'General Practice'),
-                class: l.class || 'A',
-                potential_score: l.potential_score || 85,
-                clinic: l.clinic || l.name,
-                address: l.address || '',
-                area_name: l.area_name || 'Shahdol',
-                phone: l.phone || '+91 98000 00000',
-                latitude: Number(l.latitude),
-                longitude: Number(l.longitude),
-                visit_count: l.visit_count || 0,
-                assigned_mr_id: l.assigned_mr_id || l.created_by,
-                assigned_mr_name: l.assigned_mr_name || l.created_by_name,
-                created_by: l.created_by,
-                created_by_name: l.created_by_name,
-                category: l.category || 'CLINIC',
-                batch_id: l.batch_id,
-                batch_code: l.batch_code,
-                batch_name: l.batch_name,
-              });
-            }
-          });
+      if (summaryRes && summaryRes.ok) {
+        const sData = await summaryRes.json().catch(() => null);
+        if (sData) {
+          const normalized = normalizeBatchSummary(sData, latestBatches);
+          setBatchSummary(normalized.items);
+          setUnassignedCount(normalized.unassignedCount);
+          persistBatchSummaryCache(normalized.items, normalized.unassignedCount);
         }
+      } else {
+        // Graceful fallback when /locations/batch-summary is unavailable or offline
+        let cachedSum: any = null;
+        try {
+          const raw = await AsyncStorage.getItem(BATCH_SUMMARY_CACHE_KEY);
+          if (raw) cachedSum = JSON.parse(raw);
+        } catch {}
+        const fallback = normalizeBatchSummary(cachedSum, latestBatches);
+        setBatchSummary(fallback.items);
+        setUnassignedCount(fallback.unassignedCount);
       }
 
-      if (docMap.size > 0) {
-        setDoctors(Array.from(docMap.values()));
+      if (tasksRes && tasksRes.ok) {
+        const tData = await tasksRes.json().catch(() => []);
+        if (Array.isArray(tData)) {
+          setTodayTasks(tData);
+        }
       }
     } catch {
-      // Keep offline fallback state
+      setSyncNotice('Offline mode — showing cached batches & today activity.');
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const loadRouteBatches = async () => {
-    try {
-      const baseUrl = await ApiConfig.getBaseUrl();
-      const headers = await ApiConfig.getAuthHeaders();
-      const res = await fetch(`${baseUrl}/territories/route-batches`, { headers });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          setRouteBatches(data);
-        }
-      }
-    } catch {
-      // Offline fallback
-    }
-  };
+  }, [userId, todayIso, ROUTE_BATCHES_CACHE_KEY, BATCH_SUMMARY_CACHE_KEY, TODAY_DOCTORS_CACHE_KEY, persistBatchSummaryCache]);
 
   useEffect(() => {
-    loadDoctors();
-    loadRouteBatches();
-  }, []);
+    loadInitialDirectory();
+  }, [loadInitialDirectory]);
+
+  const handleSelectBatch = (batchId: string) => {
+    setSelectedBatchId(batchId);
+    setActivityScope('all');
+    loadBatchLocations(batchId);
+  };
+
+  const handleSelectTodayScope = () => {
+    batchReqGuardRef.current.invalidate();
+    setSelectedBatchId('');
+    setActivityScope('today');
+    setIsLoadingBatch(false);
+  };
+
+  const handleSelectAllScope = () => {
+    if (selectedBatchId) {
+      setActivityScope('all');
+      return;
+    }
+    const firstNonEmpty = batchSummary.find((b) => b.count > 0) || batchSummary[0];
+    const targetBatch = firstNonEmpty?.batch_id || 'UNASSIGNED';
+    setSelectedBatchId(targetBatch);
+    setActivityScope('all');
+    loadBatchLocations(targetBatch);
+  };
+
+  // Derive Today's visited / scheduled activity sets
+  const todayActivityMaps = useMemo(() => {
+    const visitedIds = new Set<string>();
+    const visitedNames = new Set<string>();
+    const scheduledIds = new Set<string>();
+    const scheduledNames = new Set<string>();
+
+    todayTasks.forEach((t: any) => {
+      if (!t || String(t.status).toUpperCase() === 'CANCELLED') return;
+      const locId = t.location_id || t.doctor_id;
+      const locName = (t.location_name || t.title || '').trim().toLowerCase();
+      if (t.status === 'COMPLETED') {
+        if (locId) visitedIds.add(locId);
+        if (locName) visitedNames.add(locName);
+      } else {
+        if (locId) scheduledIds.add(locId);
+        if (locName) scheduledNames.add(locName);
+      }
+    });
+
+    return { visitedIds, visitedNames, scheduledIds, scheduledNames };
+  }, [todayTasks]);
+
+  const getTodayStatusForDoctor = useCallback(
+    (doc: Doctor): 'VISITED' | 'SCHEDULED' | 'MARKED_TODAY' | undefined => {
+      const clinicKey = (doc.clinic || '').trim().toLowerCase();
+      const nameKey = (doc.name || '').trim().toLowerCase();
+      if (
+        todayActivityMaps.visitedIds.has(doc.id) ||
+        (clinicKey && todayActivityMaps.visitedNames.has(clinicKey)) ||
+        (nameKey && todayActivityMaps.visitedNames.has(nameKey))
+      ) {
+        return 'VISITED';
+      }
+      if (
+        todayActivityMaps.scheduledIds.has(doc.id) ||
+        (clinicKey && todayActivityMaps.scheduledNames.has(clinicKey)) ||
+        (nameKey && todayActivityMaps.scheduledNames.has(nameKey))
+      ) {
+        return 'SCHEDULED';
+      }
+      if (doc.created_at && toApiDateYYYYMMDD(doc.created_at.slice(0, 10)) === todayIso) {
+        return 'MARKED_TODAY';
+      }
+      if (todayMarkedDoctors.some((m) => m.id === doc.id)) {
+        return 'MARKED_TODAY';
+      }
+      return undefined;
+    },
+    [todayActivityMaps, todayIso, todayMarkedDoctors],
+  );
+
+  // Build Today's Doctors list from Today's tasks + Today marked locations + matching loaded batch locations
+  const todayDoctorsList = useMemo(() => {
+    const map = new Map<string, Doctor>();
+
+    // Prefer rich doctor objects from loaded batch or today-marked locations
+    [...todayMarkedDoctors, ...batchDoctors].forEach((doc) => {
+      const st = getTodayStatusForDoctor(doc);
+      if (st) {
+        map.set(doc.id, { ...doc, today_status: st });
+      }
+    });
+
+    // Add lightweight records for Today's tasks not yet loaded from a batch
+    todayTasks.forEach((t: any) => {
+      if (!t || String(t.status).toUpperCase() === 'CANCELLED') return;
+      const locName = (t.location_name || t.title || 'Scheduled Visit').trim();
+      const alreadyExists = Array.from(map.values()).some(
+        (d) =>
+          (t.location_id && d.id === t.location_id) ||
+          d.clinic.trim().toLowerCase() === locName.toLowerCase() ||
+          d.name.trim().toLowerCase() === locName.toLowerCase(),
+      );
+      if (!alreadyExists) {
+        const key = t.location_id || `task-loc-${t.id}`;
+        map.set(key, {
+          id: key,
+          name: locName,
+          qualification: 'Scheduled Field Visit',
+          specialization: t.title || 'Doctor Visit',
+          class: 'A',
+          potential_score: 85,
+          clinic: locName,
+          address: t.address || '',
+          area_name: t.hq_name || 'Territory',
+          phone: 'N/A',
+          latitude: typeof t.latitude === 'number' ? t.latitude : undefined,
+          longitude: typeof t.longitude === 'number' ? t.longitude : undefined,
+          assigned_mr_id: t.assigned_mr_id || currentUser.id,
+          assigned_mr_name: t.assigned_mr_name || currentUser.name,
+          batch_id: t.route_batch_id,
+          batch_name: t.route_batch_name,
+          category: 'CLINIC',
+          today_status: t.status === 'COMPLETED' ? 'VISITED' : 'SCHEDULED',
+        });
+      }
+    });
+
+    return Array.from(map.values());
+  }, [todayMarkedDoctors, batchDoctors, todayTasks, getTodayStatusForDoctor, currentUser.id, currentUser.name]);
 
   const isMr = currentUser.role === 'MR';
 
@@ -157,50 +551,121 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
     if (doc.created_by === currentUser.id) return true;
     if (currentUser.name && doc.assigned_mr_name?.toLowerCase().includes(currentUser.name.toLowerCase())) return true;
     if (currentUser.name && doc.created_by_name?.toLowerCase().includes(currentUser.name.toLowerCase())) return true;
-    // Area / HQ territory association fallback
+    if (doc.batch_id && routeBatches.some((b) => b.id === doc.batch_id || b.batch_code === doc.batch_code)) {
+      return true;
+    }
     if (currentUser.id === 'usr-mr-01' || currentUser.name?.includes('Amar')) {
       if (doc.name === 'Marked Facility' || doc.name === 'Shree Ram Pharmacy' || doc.clinic === 'Shree Ram Pharmacy') return true;
     }
     return false;
   };
 
-  // For Field MRs: strictly scope everything to locations marked by or assigned to them (§Client Requirement)
-  const scopedDoctors = isMr ? doctors.filter((d) => isAssignedToUser(d)) : doctors;
-
-  const myAssignedCount = doctors.filter((d) => isAssignedToUser(d)).length;
-  const taggedCount = scopedDoctors.filter((d) => d.latitude && d.longitude).length;
-  const needGeotagCount = scopedDoctors.filter((d) => !d.latitude || !d.longitude).length;
-
-  const filteredDoctors = scopedDoctors.filter((doc) => {
-    if (!isMr && filterMode === 'assigned') {
-      if (!isAssignedToUser(doc)) return false;
+  // Determine active source list based on Today vs Batch View
+  const activeSourceDoctors = useMemo(() => {
+    if (activityScope === 'today') {
+      if (selectedBatchId) {
+        return todayDoctorsList.filter((d) =>
+          selectedBatchId === 'UNASSIGNED'
+            ? !d.batch_id && !d.batch_code
+            : d.batch_id === selectedBatchId || d.batch_code === selectedBatchId,
+        );
+      }
+      return todayDoctorsList;
     }
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return true;
-    return (
-      doc.name.toLowerCase().includes(query) ||
-      doc.clinic.toLowerCase().includes(query) ||
-      doc.specialization.toLowerCase().includes(query) ||
-      (doc.address && doc.address.toLowerCase().includes(query)) ||
-      (doc.area_name && doc.area_name.toLowerCase().includes(query)) ||
-      (doc.batch_name && doc.batch_name.toLowerCase().includes(query)) ||
-      (doc.batch_code && doc.batch_code.toLowerCase().includes(query))
-    );
-  });
+    const scoped = isMr ? batchDoctors.filter((d) => isAssignedToUser(d)) : batchDoctors;
+    return scoped.map((d) => ({
+      ...d,
+      today_status: d.today_status || getTodayStatusForDoctor(d),
+    }));
+  }, [activityScope, selectedBatchId, todayDoctorsList, batchDoctors, isMr, getTodayStatusForDoctor]);
 
-  
+  const filteredDoctors = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return activeSourceDoctors;
+    return activeSourceDoctors.filter(
+      (doc) =>
+        doc.name.toLowerCase().includes(query) ||
+        doc.clinic.toLowerCase().includes(query) ||
+        doc.specialization.toLowerCase().includes(query) ||
+        (doc.address && doc.address.toLowerCase().includes(query)) ||
+        (doc.area_name && doc.area_name.toLowerCase().includes(query)) ||
+        (doc.batch_name && doc.batch_name.toLowerCase().includes(query)) ||
+        (doc.batch_code && doc.batch_code.toLowerCase().includes(query)),
+    );
+  }, [activeSourceDoctors, searchQuery]);
+
+  const totalAcrossBatches = useMemo(
+    () => batchSummary.reduce((sum, b) => sum + (b.count || 0), 0) + unassignedCount,
+    [batchSummary, unassignedCount],
+  );
+  const taggedCount = activeSourceDoctors.filter((d) => d.latitude && d.longitude).length;
+  const needGeotagCount = activeSourceDoctors.filter((d) => !d.latitude || !d.longitude).length;
+
+  const selectedBatchMeta = useMemo(() => {
+    if (!selectedBatchId) return null;
+    if (selectedBatchId === 'UNASSIGNED') {
+      return { batch_id: 'UNASSIGNED', batch_code: 'UNASSIGNED', batch_name: 'Unassigned', count: unassignedCount };
+    }
+    return (
+      batchSummary.find((b) => b.batch_id === selectedBatchId) || {
+        batch_id: selectedBatchId,
+        batch_code: selectedBatchId,
+        batch_name: selectedBatchId,
+        count: batchDoctors.length,
+      }
+    );
+  }, [selectedBatchId, batchSummary, unassignedCount, batchDoctors.length]);
+
+  const applySummaryCountDelta = (prevBatchKey: string | null, nextBatchKey: string) => {
+    if (prevBatchKey === nextBatchKey) return;
+    let nextItems = batchSummary;
+    let nextUnassigned = unassignedCount;
+
+    if (prevBatchKey === 'UNASSIGNED') {
+      nextUnassigned = Math.max(0, nextUnassigned - 1);
+    } else if (prevBatchKey) {
+      nextItems = nextItems.map((b) =>
+        b.batch_id === prevBatchKey ? { ...b, count: Math.max(0, b.count - 1) } : b,
+      );
+    }
+
+    if (nextBatchKey === 'UNASSIGNED') {
+      nextUnassigned = nextUnassigned + 1;
+    } else {
+      const exists = nextItems.some((b) => b.batch_id === nextBatchKey);
+      if (exists) {
+        nextItems = nextItems.map((b) =>
+          b.batch_id === nextBatchKey ? { ...b, count: b.count + 1 } : b,
+        );
+      } else {
+        const rb = routeBatches.find((b) => b.id === nextBatchKey);
+        nextItems = [
+          ...nextItems,
+          {
+            batch_id: nextBatchKey,
+            batch_code: rb?.batch_code || nextBatchKey,
+            batch_name: rb?.name || nextBatchKey,
+            count: 1,
+          },
+        ];
+      }
+    }
+
+    setBatchSummary(nextItems);
+    setUnassignedCount(nextUnassigned);
+    persistBatchSummaryCache(nextItems, nextUnassigned);
+  };
+
   const handleOpenDoctorMap = (doc: Doctor) => {
     setTargetDoctorForMap(doc);
     setIsMapPickerOpen(true);
   };
 
-  
   const handleAddNewPlace = () => {
     setTargetDoctorForMap(null);
     setIsMapPickerOpen(true);
   };
 
-  
   const handleSaveLocationFromMap = async (data: {
     name: string;
     doctor_name?: string;
@@ -215,36 +680,72 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
   }) => {
     setIsMapPickerOpen(false);
 
-    const baseUrl = await ApiConfig.getBaseUrl();
     const headers = await ApiConfig.getAuthHeaders();
+    const baseUrl = await ApiConfig.getBaseUrl();
+
+    const cleanBatchId =
+      data.batch_id && data.batch_id !== '__none__' && data.batch_id !== 'none'
+        ? data.batch_id
+        : undefined;
+    const matchedBatch = cleanBatchId
+      ? routeBatches.find((b) => b.id === cleanBatchId || b.batch_code === cleanBatchId)
+      : undefined;
+    const resolvedBatchId = matchedBatch?.id || cleanBatchId;
+    const resolvedBatchCode = resolvedBatchId ? matchedBatch?.batch_code || data.batch_code : undefined;
+    const resolvedBatchName = resolvedBatchId ? matchedBatch?.name || data.batch_name : undefined;
+    const nextBatchKey = resolvedBatchId || 'UNASSIGNED';
 
     if (targetDoctorForMap) {
       const docId = targetDoctorForMap.id;
-      const cleanBatchId = data.batch_id && data.batch_id !== '__none__' && data.batch_id !== 'none' ? data.batch_id : undefined;
-      const cleanBatchCode = cleanBatchId ? data.batch_code : undefined;
-      const cleanBatchName = cleanBatchId ? data.batch_name : undefined;
+      const prevBatchKey = targetDoctorForMap.batch_id || 'UNASSIGNED';
 
-      setDoctors((prev) =>
-        prev.map((d) =>
-          d.id === docId
-            ? {
-                ...d,
-                clinic: data.name,
-                name: data.doctor_name || d.name,
-                latitude: data.latitude,
-                longitude: data.longitude,
-                address: data.address,
-                phone: data.phone || d.phone,
-                category: data.category,
-                batch_id: cleanBatchId,
-                batch_code: cleanBatchCode,
-                batch_name: cleanBatchName,
-                assigned_mr_id: currentUser.id,
-                assigned_mr_name: currentUser.name,
-              }
-            : d,
-        ),
-      );
+      const updatedDoc: Doctor = {
+        ...targetDoctorForMap,
+        clinic: data.name,
+        name: data.doctor_name || targetDoctorForMap.name,
+        latitude: data.latitude,
+        longitude: data.longitude,
+        address: data.address,
+        phone: data.phone || targetDoctorForMap.phone,
+        category: data.category,
+        batch_id: resolvedBatchId,
+        batch_code: resolvedBatchCode,
+        batch_name: resolvedBatchName,
+        assigned_mr_id: currentUser.id,
+        assigned_mr_name: currentUser.name,
+        today_status: targetDoctorForMap.today_status || 'MARKED_TODAY',
+      };
+
+      setBatchDoctors((prev) => {
+        const updatedList =
+          selectedBatchId && selectedBatchId !== nextBatchKey
+            ? prev.filter((d) => d.id !== docId)
+            : prev.some((d) => d.id === docId)
+            ? prev.map((d) => (d.id === docId ? updatedDoc : d))
+            : [updatedDoc, ...prev];
+        if (selectedBatchId) {
+          AsyncStorage.setItem(getBatchCacheKey(selectedBatchId), JSON.stringify(updatedList)).catch(() => {});
+        }
+        return updatedList;
+      });
+      setTodayMarkedDoctors((prev) => {
+        const next = [updatedDoc, ...prev.filter((d) => d.id !== docId)];
+        AsyncStorage.setItem(TODAY_DOCTORS_CACHE_KEY, JSON.stringify(next)).catch(() => {});
+        return next;
+      });
+      setRouteBatches((prev) => {
+        const nextBatches = prev.map((b: any) => {
+          const existingIds: string[] = Array.isArray(b?.location_ids) ? b.location_ids : [];
+          const withoutDoc = existingIds.filter((lid) => lid !== docId);
+          if (resolvedBatchId && (b.id === resolvedBatchId || b.batch_code === resolvedBatchCode)) {
+            return { ...b, location_ids: [...withoutDoc, docId] };
+          }
+          return { ...b, location_ids: withoutDoc };
+        });
+        routeBatchesRef.current = nextBatches;
+        return nextBatches;
+      });
+      applySummaryCountDelta(prevBatchKey, nextBatchKey);
 
       try {
         await fetch(`${baseUrl}/doctors/${docId}`, {
@@ -258,15 +759,14 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
             address: data.address,
             phone: data.phone || targetDoctorForMap.phone,
             category: data.category,
-            batch_id: cleanBatchId ?? '',
-            batch_code: cleanBatchCode ?? '',
-            batch_name: cleanBatchName ?? '',
+            batch_id: resolvedBatchId ?? '',
+            batch_code: resolvedBatchCode ?? '',
+            batch_name: resolvedBatchName ?? '',
             assigned_mr_id: currentUser.id,
             assigned_mr_name: currentUser.name,
           }),
-        });
+        }).catch(() => {});
 
-        // Update the existing location record directly using PATCH - DO NOT POST a new location!
         await fetch(`${baseUrl}/locations/${docId}`, {
           method: 'PATCH',
           headers,
@@ -279,23 +779,24 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
             latitude: data.latitude,
             longitude: data.longitude,
             phone: data.phone || targetDoctorForMap.phone,
-            batch_id: cleanBatchId ?? '',
-            batch_code: cleanBatchCode ?? '',
-            batch_name: cleanBatchName ?? '',
+            batch_id: resolvedBatchId ?? '',
+            batch_code: resolvedBatchCode ?? '',
+            batch_name: resolvedBatchName ?? '',
           }),
-        });
+        }).catch(() => {});
 
-        await loadDoctors();
-      } catch {
-        // Fallback
-      }
+        await refreshBatchSummaryOnly();
+        if (selectedBatchId) {
+          await loadBatchLocations(selectedBatchId);
+        }
+      } catch {}
 
       Alert.alert(
         'Location Geotagged',
-        `Successfully marked exact coordinates (${data.latitude.toFixed(5)}, ${data.longitude.toFixed(5)}) for ${targetDoctorForMap.name} at ${data.name}${cleanBatchName ? ` in [${cleanBatchCode}] ${cleanBatchName}` : ''}.`,
+        `Successfully marked exact coordinates (${data.latitude.toFixed(5)}, ${data.longitude.toFixed(5)}) for ${targetDoctorForMap.name} at ${data.name}${resolvedBatchName ? ` in [${resolvedBatchCode}] ${resolvedBatchName}` : ''}.`,
       );
     } else {
-      
+      let newDoc: Doctor;
       try {
         const res = await fetch(`${baseUrl}/locations`, {
           method: 'POST',
@@ -310,43 +811,30 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
             phone: data.phone || '+91 98000 00000',
             mr_id: currentUser.id,
             mr_name: `${currentUser.name} (Field MR)`,
-            batch_id: data.batch_id,
-            batch_code: data.batch_code,
-            batch_name: data.batch_name,
+            batch_id: resolvedBatchId,
+            batch_code: resolvedBatchCode,
+            batch_name: resolvedBatchName,
           }),
         });
 
-        let newDoc: Doctor;
         if (res.ok) {
           const createdLoc = await res.json();
           newDoc = {
-            id: createdLoc.id,
-            name: createdLoc.doctor_name || (data.category === 'STOCKAGE' ? `${data.name} (Depot)` : (createdLoc.name || data.name)),
-            qualification: createdLoc.qualification || (data.category === 'STOCKAGE' ? 'Storage Facility / Depot' : 'MBBS, MD'),
-            specialization: createdLoc.specialization || (data.category === 'HOSPITAL' ? 'Cardiology / Multi-Specialty' : data.category === 'STOCKAGE' ? 'Central Stock & Distribution Depot' : 'General Practice'),
-            class: createdLoc.class || 'A',
-            potential_score: createdLoc.potential_score || 85,
-            clinic: createdLoc.clinic || createdLoc.name,
-            address: createdLoc.address || data.address,
-            area_name: currentUser.name?.includes('Amar') ? 'Kotma' : 'Shahdol',
-            phone: createdLoc.phone || data.phone || '+91 98000 00000',
-            latitude: createdLoc.latitude || data.latitude,
-            longitude: createdLoc.longitude || data.longitude,
-            visit_count: 0,
+            ...mapLocationToDoctor(createdLoc),
+            batch_id: createdLoc.batch_id || resolvedBatchId,
+            batch_code: createdLoc.batch_code || resolvedBatchCode,
+            batch_name: createdLoc.batch_name || resolvedBatchName,
             assigned_mr_id: currentUser.id,
             assigned_mr_name: currentUser.name,
             created_by: currentUser.id,
             created_by_name: currentUser.name,
-            category: createdLoc.category || data.category,
-            batch_id: data.batch_id,
-            batch_code: data.batch_code,
-            batch_name: data.batch_name,
+            created_at: createdLoc.created_at || new Date().toISOString(),
+            today_status: 'MARKED_TODAY',
           };
         } else {
-          const newDocId = `doc-mr-${Date.now().toString().slice(-4)}`;
           newDoc = {
-            id: newDocId,
-            name: data.doctor_name || (data.category === 'STOCKAGE' ? `${data.name} (Depot)` : (data.name || 'Medical Specialist')),
+            id: `doc-mr-${Date.now().toString().slice(-4)}`,
+            name: data.doctor_name || (data.category === 'STOCKAGE' ? `${data.name} (Depot)` : data.name || 'Medical Specialist'),
             qualification: data.category === 'STOCKAGE' ? 'Storage Facility / Depot' : 'MBBS, MD',
             specialization: data.category === 'HOSPITAL' ? 'Cardiology / Multi-Specialty' : data.category === 'STOCKAGE' ? 'Central Stock & Distribution Depot' : 'General Practice',
             class: 'A',
@@ -361,25 +849,63 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
             assigned_mr_id: currentUser.id,
             assigned_mr_name: currentUser.name,
             category: data.category,
-            batch_id: data.batch_id,
-            batch_code: data.batch_code,
-            batch_name: data.batch_name,
+            batch_id: resolvedBatchId,
+            batch_code: resolvedBatchCode,
+            batch_name: resolvedBatchName,
+            created_at: new Date().toISOString(),
+            today_status: 'MARKED_TODAY',
           };
         }
-        setDoctors((prev) => [newDoc, ...prev.filter((d) => d.id !== newDoc.id)]);
-        await loadDoctors();
       } catch {
-        // Fallback
+        newDoc = {
+          id: `doc-mr-${Date.now().toString().slice(-4)}`,
+          name: data.doctor_name || data.name || 'Medical Specialist',
+          qualification: 'Registered Practice',
+          specialization: 'General Practice',
+          class: 'A',
+          potential_score: 85,
+          clinic: data.name,
+          address: data.address,
+          area_name: 'Territory',
+          phone: data.phone || '+91 98000 00000',
+          latitude: data.latitude,
+          longitude: data.longitude,
+          visit_count: 0,
+          assigned_mr_id: currentUser.id,
+          assigned_mr_name: currentUser.name,
+          category: data.category,
+          batch_id: resolvedBatchId,
+          batch_code: resolvedBatchCode,
+          batch_name: resolvedBatchName,
+          created_at: new Date().toISOString(),
+          today_status: 'MARKED_TODAY',
+        };
       }
+
+      // Immediately attach to today's marked list + selected batch list + update summary counts
+      setTodayMarkedDoctors((prev) => {
+        const next = [newDoc, ...prev.filter((d) => d.id !== newDoc.id)];
+        AsyncStorage.setItem(TODAY_DOCTORS_CACHE_KEY, JSON.stringify(next)).catch(() => {});
+        return next;
+      });
+      setSelectedBatchId(nextBatchKey);
+      setBatchDoctors((prev) => {
+        const next = selectedBatchId === nextBatchKey ? [newDoc, ...prev.filter((d) => d.id !== newDoc.id)] : [newDoc];
+        AsyncStorage.setItem(getBatchCacheKey(nextBatchKey), JSON.stringify(next)).catch(() => {});
+        return next;
+      });
+      applySummaryCountDelta(null, nextBatchKey);
+
+      refreshBatchSummaryOnly();
+      loadBatchLocations(nextBatchKey);
 
       Alert.alert(
         'New Place & Doctor Registered',
-        `"${data.name}" has been mapped at (${data.latitude.toFixed(5)}, ${data.longitude.toFixed(5)})${data.batch_name ? ` with Route Circuit [${data.batch_code}] ${data.batch_name}` : ''} and linked to your territory agenda.`,
+        `"${data.name}" has been mapped at (${data.latitude.toFixed(5)}, ${data.longitude.toFixed(5)})${resolvedBatchName ? ` in [${resolvedBatchCode}] ${resolvedBatchName}` : ' in Unassigned'}.`,
       );
     }
   };
 
-  
   if (isMapPickerOpen) {
     return (
       <InteractiveMapPicker
@@ -392,7 +918,10 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
         initialDoctorName={targetDoctorForMap?.name || ''}
         initialAddress={targetDoctorForMap?.address || ''}
         initialPhone={targetDoctorForMap?.phone || ''}
-        initialBatchId={targetDoctorForMap?.batch_id}
+        initialBatchId={
+          targetDoctorForMap?.batch_id ||
+          (selectedBatchId && selectedBatchId !== 'UNASSIGNED' ? selectedBatchId : undefined)
+        }
         routeBatches={routeBatches}
         onSave={handleSaveLocationFromMap}
       />
@@ -407,7 +936,11 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
           <View style={{ flex: 1, marginRight: 8 }}>
             <Text style={styles.screenTitle}>Doctors &amp; Locations</Text>
             <Text style={styles.screenSubtitle}>
-              Territory doctor directory and interactive GPS pinpointing
+              {activityScope === 'today'
+                ? 'Today scheduled, visited & newly marked locations'
+                : selectedBatchMeta
+                ? `Batch: [${selectedBatchMeta.batch_code}] ${selectedBatchMeta.batch_name}`
+                : 'Select a route batch to load locations'}
             </Text>
           </View>
           <TouchableOpacity style={styles.addBtn} onPress={handleAddNewPlace}>
@@ -418,8 +951,8 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
         {/* Quick Stats Bar */}
         <View style={styles.statsStrip}>
           <View style={styles.statBox}>
-            <Text style={styles.statLabel}>My Assigned</Text>
-            <Text style={styles.statVal}>{myAssignedCount}</Text>
+            <Text style={styles.statLabel}>In View</Text>
+            <Text style={styles.statVal}>{activeSourceDoctors.length}</Text>
           </View>
           <View style={styles.statDivider} />
           <View style={styles.statBox}>
@@ -428,61 +961,124 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
           </View>
           <View style={styles.statDivider} />
           <View style={styles.statBox}>
-            <Text style={styles.statLabel}>Need Geotag</Text>
+            <Text style={styles.statLabel}>
+              {needGeotagCount > 0 ? 'Need Geotag' : 'Total Batches'}
+            </Text>
             <Text
               style={[
                 styles.statVal,
-                { color: needGeotagCount > 0 ? '#DC2626' : '#64748B' },
+                { color: needGeotagCount > 0 ? '#DC2626' : '#1A3C6E' },
               ]}
             >
-              {needGeotagCount}
+              {needGeotagCount > 0 ? needGeotagCount : totalAcrossBatches}
             </Text>
           </View>
         </View>
 
-        {/* Territory Filter & Search */}
+        {/* Today vs Batch Scope Pills + Batch Dropdown */}
         <View style={styles.controlsRow}>
           <View style={styles.filterPills}>
-            {isMr ? (
-              <TouchableOpacity
-                style={[styles.filterPill, styles.filterPillActive]}
-                activeOpacity={0.8}
+            <TouchableOpacity
+              style={[styles.filterPill, activityScope === 'today' && styles.filterPillActive]}
+              onPress={handleSelectTodayScope}
+              activeOpacity={0.8}
+            >
+              <Text
+                style={[
+                  styles.filterPillText,
+                  activityScope === 'today' && styles.filterPillTextActive,
+                ]}
               >
-                <Text style={[styles.filterPillText, styles.filterPillTextActive]}>
-                  My Marked Locations ({myAssignedCount})
+                Today ({todayDoctorsList.length})
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.filterPill, activityScope === 'all' && styles.filterPillActive]}
+              onPress={handleSelectAllScope}
+              activeOpacity={0.8}
+            >
+              <Text
+                style={[
+                  styles.filterPillText,
+                  activityScope === 'all' && styles.filterPillTextActive,
+                ]}
+              >
+                {selectedBatchMeta
+                  ? `${selectedBatchMeta.batch_code} (${batchDoctors.length})`
+                  : 'All in Batch'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.filterPill, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}
+              onPress={() => setIsBatchModalOpen(true)}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.filterPillText, { color: '#1D4ED8' }]}>
+                Batches ({batchSummary.length + 1}) ▼
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Selectable Route Batch Filter Chips */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 2 }}>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <TouchableOpacity
+                onPress={handleSelectTodayScope}
+                style={[
+                  styles.batchChip,
+                  !selectedBatchId && activityScope === 'today' && styles.batchChipActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.batchChipText,
+                    !selectedBatchId && activityScope === 'today' && styles.batchChipTextActive,
+                  ]}
+                >
+                  Today's Activity ({todayDoctorsList.length})
                 </Text>
               </TouchableOpacity>
-            ) : (
-              <>
-                <TouchableOpacity
-                  style={[styles.filterPill, filterMode === 'assigned' && styles.filterPillActive]}
-                  onPress={() => setFilterMode('assigned')}
-                >
-                  <Text
-                    style={[
-                      styles.filterPillText,
-                      filterMode === 'assigned' && styles.filterPillTextActive,
-                    ]}
+
+              {batchSummary.map((b) => {
+                const isSelected = selectedBatchId === b.batch_id;
+                return (
+                  <TouchableOpacity
+                    key={b.batch_id}
+                    onPress={() => handleSelectBatch(b.batch_id)}
+                    style={[styles.batchChip, isSelected && styles.batchChipActive]}
                   >
-                    My Assigned ({myAssignedCount})
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.filterPill, filterMode === 'all' && styles.filterPillActive]}
-                  onPress={() => setFilterMode('all')}
+                    <Text
+                      style={[
+                        styles.batchChipText,
+                        isSelected && styles.batchChipTextActive,
+                      ]}
+                    >
+                      {b.batch_code} ({b.count})
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+
+              <TouchableOpacity
+                onPress={() => handleSelectBatch('UNASSIGNED')}
+                style={[
+                  styles.batchChip,
+                  selectedBatchId === 'UNASSIGNED' && styles.batchChipActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.batchChipText,
+                    selectedBatchId === 'UNASSIGNED' && styles.batchChipTextActive,
+                  ]}
                 >
-                  <Text
-                    style={[
-                      styles.filterPillText,
-                      filterMode === 'all' && styles.filterPillTextActive,
-                    ]}
-                  >
-                    All Territory ({doctors.length})
-                  </Text>
-                </TouchableOpacity>
-              </>
-            )}
-          </View>
+                  Unassigned ({unassignedCount})
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
 
           <TextInput
             style={styles.searchInput}
@@ -493,38 +1089,98 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
         </View>
       </View>
 
+      {syncNotice && (
+        <View style={{ marginHorizontal: 12, marginTop: 8, padding: 8, borderRadius: 8, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A' }}>
+          <Text style={{ fontSize: 11, fontWeight: '600', color: '#92400E' }}>{syncNotice}</Text>
+        </View>
+      )}
+
       {/* Doctor Cards Scroll List */}
       <ScrollView style={styles.listScroll} contentContainerStyle={{ paddingBottom: 24 }}>
-        {isLoading && (
+        {(isLoading || isLoadingBatch) && (
           <View style={{ padding: 20, alignItems: 'center' }}>
             <ActivityIndicator size="small" color="#0052cc" />
             <Text style={{ fontSize: 12, color: '#64748B', marginTop: 6 }}>
-              Syncing directory...
+              {isLoadingBatch ? 'Loading selected batch locations...' : 'Syncing batch summary...'}
             </Text>
           </View>
         )}
 
-        {filteredDoctors.length === 0 ? (
+        {!isLoading && !isLoadingBatch && filteredDoctors.length === 0 ? (
           <View style={styles.emptyStateBox}>
-            <Text style={styles.emptyStateTitle}>No Doctors or Places Found</Text>
-            <Text style={styles.emptyStateSub}>
-              {filterMode === 'assigned'
-                ? 'No doctors currently assigned to your ID in this view.'
-                : 'No results matched your search term.'}
+            <Text style={styles.emptyStateTitle}>
+              {activityScope === 'today'
+                ? 'No Doctors Scheduled or Visited Today'
+                : 'No Doctors or Places Found'}
             </Text>
+            <Text style={styles.emptyStateSub}>
+              {activityScope === 'today'
+                ? 'Select a route batch above to browse punched clinic locations on demand, or tap "+ Add on Map" to mark a new clinic.'
+                : 'No results matched your search term in this batch.'}
+            </Text>
+            {activityScope === 'today' && batchSummary.length > 0 && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12, justifyContent: 'center' }}>
+                {batchSummary.slice(0, 2).map((b) => (
+                  <TouchableOpacity
+                    key={b.batch_id}
+                    onPress={() => handleSelectBatch(b.batch_id)}
+                    style={{ backgroundColor: '#1A3C6E', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                      Open {b.batch_code} ({b.count})
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
           </View>
         ) : (
           filteredDoctors.map((doc) => {
             const isAssignedToMe = isAssignedToUser(doc);
             const hasGeotag = Boolean(doc.latitude && doc.longitude);
+            const todayStatus = doc.today_status || getTodayStatusForDoctor(doc);
 
             return (
               <View key={doc.id} style={styles.doctorCard}>
                 {/* Header */}
                 <View style={styles.cardHeader}>
                   <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <Text style={styles.doctorName}>{doc.name}</Text>
+                      {todayStatus && (
+                        <View
+                          style={{
+                            paddingHorizontal: 6,
+                            paddingVertical: 2,
+                            borderRadius: 4,
+                            backgroundColor:
+                              todayStatus === 'VISITED'
+                                ? '#DCFCE7'
+                                : todayStatus === 'SCHEDULED'
+                                ? '#DBEAFE'
+                                : '#FEF3C7',
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: '800',
+                              color:
+                                todayStatus === 'VISITED'
+                                  ? '#166534'
+                                  : todayStatus === 'SCHEDULED'
+                                  ? '#1E40AF'
+                                  : '#B45309',
+                            }}
+                          >
+                            {todayStatus === 'VISITED'
+                              ? '✓ Visited Today'
+                              : todayStatus === 'SCHEDULED'
+                              ? '📅 Scheduled Today'
+                              : '🆕 Marked Today'}
+                          </Text>
+                        </View>
+                      )}
                       {doc.category === 'STOCKAGE' && (
                         <View style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#F59E0B' }}>
                           <Text style={{ fontSize: 10, fontWeight: '800', color: '#B45309' }}>📦 Storage Depot</Text>
@@ -554,12 +1210,12 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
                     <Text
                       style={[
                         styles.infoValue,
-                        doc.batch_name ? { color: '#0F8B5A', fontWeight: '700' } : {},
+                        doc.batch_name || doc.batch_code ? { color: '#0F8B5A', fontWeight: '700' } : {},
                       ]}
                       numberOfLines={1}
                     >
                       {doc.assigned_mr_name || (isAssignedToMe ? currentUser.name : 'Unassigned')}
-                      {doc.batch_name ? ` • ${doc.batch_code || 'Batch'}` : ''}
+                      {doc.batch_name || doc.batch_code ? ` • ${doc.batch_code || doc.batch_name}` : ''}
                     </Text>
                   </View>
                 </View>
@@ -617,6 +1273,79 @@ export const DoctorDirectoryScreen: React.FC<DoctorDirectoryScreenProps> = ({
           })
         )}
       </ScrollView>
+
+      {/* Batch Selector Dropdown Modal */}
+      <Modal
+        visible={isBatchModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsBatchModalOpen(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setIsBatchModalOpen(false)}
+        >
+          <View style={styles.modalBox}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Select Route Batch</Text>
+              <TouchableOpacity onPress={() => setIsBatchModalOpen(false)}>
+                <Text style={{ fontSize: 16, fontWeight: '800', color: '#64748B' }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={{ maxHeight: 360 }}>
+              <TouchableOpacity
+                style={[
+                  styles.modalBatchItem,
+                  !selectedBatchId && activityScope === 'today' && styles.modalBatchItemActive,
+                ]}
+                onPress={() => {
+                  handleSelectTodayScope();
+                  setIsBatchModalOpen(false);
+                }}
+              >
+                <Text style={styles.modalBatchTitle}>📅 Today's Activity ({todayDoctorsList.length})</Text>
+                <Text style={styles.modalBatchSub}>Scheduled, visited &amp; newly marked today</Text>
+              </TouchableOpacity>
+
+              {batchSummary.map((b) => {
+                const isCur = selectedBatchId === b.batch_id;
+                return (
+                  <TouchableOpacity
+                    key={b.batch_id}
+                    style={[styles.modalBatchItem, isCur && styles.modalBatchItemActive]}
+                    onPress={() => {
+                      setIsBatchModalOpen(false);
+                      handleSelectBatch(b.batch_id);
+                    }}
+                  >
+                    <Text style={styles.modalBatchTitle}>
+                      🛣️ {b.batch_code} ({b.count})
+                    </Text>
+                    <Text style={styles.modalBatchSub} numberOfLines={1}>
+                      {b.batch_name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+
+              <TouchableOpacity
+                style={[
+                  styles.modalBatchItem,
+                  selectedBatchId === 'UNASSIGNED' && styles.modalBatchItemActive,
+                ]}
+                onPress={() => {
+                  setIsBatchModalOpen(false);
+                  handleSelectBatch('UNASSIGNED');
+                }}
+              >
+                <Text style={styles.modalBatchTitle}>📍 Unassigned ({unassignedCount})</Text>
+                <Text style={styles.modalBatchSub}>Locations not yet linked to a route batch</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </View>
   );
 };
@@ -703,9 +1432,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   filterPill: {
-    minHeight: 44,
+    minHeight: 40,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 8,
     borderRadius: 8,
     backgroundColor: '#F1F5F9',
     borderWidth: 1,
@@ -724,6 +1453,26 @@ const styles = StyleSheet.create({
   filterPillTextActive: {
     color: '#FFFFFF',
     fontWeight: '700',
+  },
+  batchChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  batchChipActive: {
+    backgroundColor: '#0F8B5A',
+    borderColor: '#0F8B5A',
+  },
+  batchChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  batchChipTextActive: {
+    color: '#FFFFFF',
   },
   searchInput: {
     backgroundColor: '#F8FAFC',
@@ -749,6 +1498,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: '#334155',
+    textAlign: 'center',
   },
   emptyStateSub: {
     fontSize: 12,
@@ -783,28 +1533,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#64748B',
     marginTop: 2,
-  },
-  classBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 4,
-  },
-  classBadgeA: { backgroundColor: '#DBEAFE' },
-  classBadgeB: { backgroundColor: '#FEF3C7' },
-  classBadgeC: { backgroundColor: '#F1F5F9' },
-  classBadgeText: { fontSize: 10, fontWeight: '700' },
-  classTextA: { color: '#1E40AF' },
-  classTextB: { color: '#B45309' },
-  classTextC: { color: '#475569' },
-  potentialScore: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#0F8B5A',
-  },
-  potentialLabel: {
-    fontSize: 9,
-    color: '#64748B',
-    fontWeight: '600',
   },
   cardBody: {
     flexDirection: 'column',
@@ -885,5 +1613,56 @@ const styles = StyleSheet.create({
   },
   mapActionBtnTextUpdate: {
     color: '#334155',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalBox: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 16,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  modalTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  modalBatchItem: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    marginBottom: 8,
+  },
+  modalBatchItemActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#1A3C6E',
+  },
+  modalBatchTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  modalBatchSub: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 2,
   },
 });

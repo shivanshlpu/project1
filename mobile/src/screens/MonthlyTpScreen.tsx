@@ -11,7 +11,7 @@ import {
   Alert,
 } from 'react-native';
 import { ApiConfig } from '../services/apiConfig';
-import { formatDateDDMMYYYY } from '../utils/dateFormatter';
+import { formatDateDDMMYYYY, toApiDateYYYYMMDD } from '../utils/dateFormatter';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MobileScreenHeader } from '../components/MobileScreenHeader';
 
@@ -331,6 +331,10 @@ export const MonthlyTpScreen: React.FC<MonthlyTpScreenProps> = ({
   const [isSubmittingBatch, setIsSubmittingBatch] = useState<boolean>(false);
   const [submittedPlans, setSubmittedPlans] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'CREATE' | 'VIEW_SUBMITTED'>('CREATE');
+  const [submittedStatusTab, setSubmittedStatusTab] = useState<'UNAPPROVED' | 'APPROVED'>('UNAPPROVED');
+  const [approvedDateFilterMode, setApprovedDateFilterMode] = useState<'ALL' | 'TODAY' | 'UPCOMING' | 'CUSTOM'>('ALL');
+  const [approvedCustomDate, setApprovedCustomDate] = useState<string>('');
+  const [approvedSortAsc, setApprovedSortAsc] = useState<boolean>(true);
 
   
   const [editSelectedBatch, setEditSelectedBatch] = useState<RouteBatchSuggestion | null>(null);
@@ -2153,46 +2157,435 @@ export const MonthlyTpScreen: React.FC<MonthlyTpScreenProps> = ({
         </>
       )}
 
-      {activeTab === 'VIEW_SUBMITTED' && (
-        <View style={styles.card}>
-          <Text style={styles.cardHeader}>My Punched Tour Plans ({submittedPlans.length})</Text>
-          <Text style={{ fontSize: 11.5, color: '#64748B', marginBottom: 12 }}>
-            ⏱️ 24-Hour Rule: Any Tour Plan or punched visit can be edited or deleted within 24 hours of submission. After 24 hours, editing and deletion lock permanently.
-          </Text>
+      {activeTab === 'VIEW_SUBMITTED' && (() => {
+        const nowD = new Date();
+        const todayIso = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}-${String(nowD.getDate()).padStart(2, '0')}`;
 
-          {submittedPlans.length === 0 ? (
-            <View style={styles.emptyBox}>
-              <Text style={styles.emptyText}>No punched plans found yet.</Text>
-            </View>
-          ) : (
-            submittedPlans.map((plan) => {
-              const editStatus = getPlanEditStatus(plan);
-              return (
-                <View key={plan.id} style={styles.submittedCard}>
-                  {/* Plan Top Header */}
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                    <View>
-                      <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A' }}>
-                        Month: {plan.month}
-                      </Text>
-                      <Text style={{ fontSize: 10.5, color: '#64748B', marginTop: 2 }}>
-                        Submitted: {formatDateDDMMYYYY(plan.submitted_at)}
+        const resolveEntryMeta = (plan: any, e: any) => {
+          const entryStatus = String(e.reimbursement_status || '').toUpperCase();
+          const isPlanApproved = ['APPROVED', 'Approved'].includes(plan.status);
+          const isPlanRejected = ['REJECTED', 'Rejected'].includes(plan.status);
+          const isVisitApproved =
+            entryStatus === 'APPROVED' ||
+            (entryStatus !== 'PENDING' && entryStatus !== 'REJECTED' && isPlanApproved);
+          const isVisitRejected =
+            entryStatus === 'REJECTED' || (entryStatus !== 'APPROVED' && isPlanRejected);
+          const isoDate = toApiDateYYYYMMDD(e.date) || String(e.date || '').slice(0, 10);
+          return { isPlanApproved, isVisitApproved, isVisitRejected, isoDate };
+        };
+
+        const unapprovedPlanBuckets: Array<{ plan: any; entries: any[] }> = [];
+        const approvedEntriesFlat: Array<{ plan: any; entry: any; isoDate: string }> = [];
+
+        submittedPlans.forEach((plan) => {
+          const entries = parseSafeTpEntries(plan.entries);
+          const unapprovedEntries: any[] = [];
+          entries.forEach((e: any) => {
+            const meta = resolveEntryMeta(plan, e);
+            if (meta.isVisitApproved) {
+              approvedEntriesFlat.push({ plan, entry: e, isoDate: meta.isoDate });
+            } else {
+              unapprovedEntries.push(e);
+            }
+          });
+          unapprovedEntries.sort((a, b) =>
+            (toApiDateYYYYMMDD(a.date) || '').localeCompare(toApiDateYYYYMMDD(b.date) || ''),
+          );
+          if (unapprovedEntries.length > 0 || (entries.length === 0 && !['APPROVED', 'Approved'].includes(plan.status))) {
+            unapprovedPlanBuckets.push({ plan, entries: unapprovedEntries });
+          }
+        });
+
+        approvedEntriesFlat.sort((a, b) => {
+          const cmp = a.isoDate.localeCompare(b.isoDate);
+          return approvedSortAsc ? cmp : -cmp;
+        });
+
+        const unapprovedVisitsCount = unapprovedPlanBuckets.reduce(
+          (sum, b) => sum + b.entries.length,
+          0,
+        );
+        const distinctApprovedDates = Array.from(
+          new Set(
+            approvedEntriesFlat
+              .map((item) => item.isoDate)
+              .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)),
+          ),
+        ).sort((a, b) => (approvedSortAsc ? a.localeCompare(b) : b.localeCompare(a)));
+
+        const todayApprovedCount = approvedEntriesFlat.filter((i) => i.isoDate === todayIso).length;
+        const upcomingApprovedCount = approvedEntriesFlat.filter((i) => i.isoDate >= todayIso).length;
+
+        const filteredApprovedEntries = approvedEntriesFlat.filter((item) => {
+          if (approvedDateFilterMode === 'ALL') return true;
+          if (approvedDateFilterMode === 'TODAY') return item.isoDate === todayIso;
+          if (approvedDateFilterMode === 'UPCOMING') return item.isoDate >= todayIso;
+          const cleaned = approvedCustomDate.trim();
+          if (!cleaned) return true;
+          const targetIso = toApiDateYYYYMMDD(cleaned);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(targetIso)) {
+            return item.isoDate === targetIso;
+          }
+          return item.isoDate.includes(cleaned) || formatDateDDMMYYYY(item.entry.date).includes(cleaned);
+        });
+
+        const renderVisitCard = (plan: any, e: any, i: number, options?: { approvedSequenceIndex?: number }) => {
+          const editStatus = getPlanEditStatus(plan);
+          const { isPlanApproved, isVisitApproved, isVisitRejected } = resolveEntryMeta(plan, e);
+
+          const pendingCr = mrChangeRequests.find(
+            (r) =>
+              r.status === 'PENDING' &&
+              (r.tour_plan_id === plan.id || r.tour_plan_id === plan.month) &&
+              (r.tour_plan_item_id === e.id || r.date === e.date),
+          );
+          const rejectedCr = mrChangeRequests.find(
+            (r) =>
+              r.status === 'REJECTED' &&
+              (r.tour_plan_id === plan.id || r.tour_plan_id === plan.month) &&
+              (r.tour_plan_item_id === e.id || r.date === e.date),
+          );
+
+          const locsList: any[] = (() => {
+            if (Array.isArray(e.selected_locations) && e.selected_locations.length > 0) {
+              return e.selected_locations;
+            }
+            if (Array.isArray(e.location_ids) && e.location_ids.length > 0) {
+              const matched = mrLocations.filter((l) => e.location_ids.includes(l.id));
+              if (matched.length > 0) return matched;
+            }
+            if (e.route_batch_id || e.route_batch_code) {
+              const foundBatch = allHqBatches.find(
+                (b) => b.id === e.route_batch_id || b.batch_code === e.route_batch_code,
+              );
+              if (foundBatch?.locations && foundBatch.locations.length > 0) {
+                return foundBatch.locations;
+              }
+              const matchedByBatch = mrLocations.filter(
+                (l) =>
+                  (l.batch_id && (l.batch_id === e.route_batch_id || l.batch_id === e.route_batch_code)) ||
+                  (l.batch_code && l.batch_code.toLowerCase() === (e.route_batch_code || '').toLowerCase()),
+              );
+              if (matchedByBatch.length > 0) return matchedByBatch;
+            }
+            return [];
+          })();
+
+          const destinationName =
+            e.destination || e.planned_area || e.route_batch_name || 'Field Territory';
+
+          return (
+            <View key={`${plan.id}-${e.id || i}`} style={styles.visitDetailCard}>
+              {/* Card Top: Date & Work Type + Approval Status */}
+              <View style={styles.visitHeaderRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  {options?.approvedSequenceIndex !== undefined && (
+                    <View style={{ backgroundColor: '#166534', paddingHorizontal: 6, paddingVertical: 2.5, borderRadius: 5 }}>
+                      <Text style={{ fontSize: 10, fontWeight: '800', color: '#FFFFFF' }}>
+                        #{options.approvedSequenceIndex + 1}
                       </Text>
                     </View>
+                  )}
+                  <View style={styles.visitDatePill}>
+                    <Text style={styles.visitDateText}>📅 {formatDateDDMMYYYY(e.date)}</Text>
+                  </View>
+                  <View style={styles.visitWorkTypePill}>
+                    <Text style={styles.visitWorkTypeText}>{e.work_type}</Text>
+                  </View>
+                </View>
 
-                    <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                      {/* 24-Hour Edit Window Badge */}
-                      <View style={[styles.statusBadge, { backgroundColor: editStatus.badgeBg }]}>
-                        <Text style={[styles.statusBadgeText, { color: editStatus.badgeColor }]}>
-                          {editStatus.badgeText}
+                <View
+                  style={[
+                    styles.statusBadge,
+                    isVisitApproved
+                      ? { backgroundColor: '#DCFCE7', borderColor: '#86EFAC', borderWidth: 1 }
+                      : isVisitRejected
+                      ? { backgroundColor: '#FEE2E2', borderColor: '#FCA5A5', borderWidth: 1 }
+                      : { backgroundColor: '#FEF3C7', borderColor: '#FCD34D', borderWidth: 1 },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.statusBadgeText,
+                      isVisitApproved
+                        ? { color: '#15803D' }
+                        : isVisitRejected
+                        ? { color: '#B91C1C' }
+                        : { color: '#B45309' },
+                    ]}
+                  >
+                    ● {isVisitApproved ? 'Approved' : isVisitRejected ? 'Rejected' : 'Submitted (Pending Review)'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Planned Destination & Eye View Button */}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                <Text style={[styles.visitDestTitle, { marginTop: 0, flex: 1, marginRight: 8 }]}>
+                  📍 Destination: <Text style={{ color: '#0369A1' }}>{destinationName}</Text>
+                </Text>
+                <TouchableOpacity
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    backgroundColor: '#EFF6FF',
+                    borderWidth: 1,
+                    borderColor: '#BFDBFE',
+                    paddingHorizontal: 8,
+                    paddingVertical: 3.5,
+                    borderRadius: 6,
+                  }}
+                  onPress={() => openViewLocationTasksModal(e, plan, locsList)}
+                >
+                  <Text style={{ fontSize: 13 }}>👁️</Text>
+                  <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#1D4ED8' }}>
+                    View Tasks ({locsList.length})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.visitHqSub}>
+                🏛️ HQ: {e.hq_name || activeHqName} {plan.month ? `• Plan Month: ${plan.month}` : ''}
+              </Text>
+
+              {/* Route Circuit & Mileage */}
+              {e.route ? (
+                <View style={styles.visitRouteBox}>
+                  <Text style={styles.visitRouteCode}>
+                    🛣️ {e.route_batch_code ? `${e.route_batch_code}: ` : ''}{e.route}
+                  </Text>
+                  <View style={styles.visitDistRow}>
+                    <Text style={styles.visitDistBadge}>
+                      🚗 Travel Distance: {e.distance_km || 0} km (Round Trip)
+                    </Text>
+                    {(() => {
+                      const batchCode = e.route_batch_code || e.batch_code || '';
+                      const dateStr = (e.date || '').slice(0, 10);
+                      const matchedTasks = userTasks.filter((t: any) => {
+                        const td = (t.date || t.created_at || '').slice(0, 10);
+                        const matchD = !td || td === dateStr;
+                        const matchB =
+                          (batchCode && (t.batch_code === batchCode || t.route_batch_code === batchCode)) ||
+                          (e.route_batch_id && (t.batch_id === e.route_batch_id || t.route_batch_id === e.route_batch_id));
+                        return matchD && matchB;
+                      });
+                      const totalTasks = matchedTasks.length;
+                      const completedTasks = matchedTasks.filter((t: any) => t.status === 'COMPLETED').length;
+                      const isAllDone = totalTasks > 0 && completedTasks === totalTasks;
+
+                      if (totalTasks === 0) return null;
+
+                      return (
+                        <View style={[styles.visitAmountBadge, { backgroundColor: isAllDone ? '#DCFCE7' : '#F1F5F9', borderColor: isAllDone ? '#86EFAC' : '#CBD5E1', borderWidth: 1 }]}>
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: isAllDone ? '#166534' : '#475569' }}>
+                            {isAllDone ? '✅ 100% Tasks Completed' : `📋 Tasks: ${completedTasks}/${totalTasks} Completed`}
+                          </Text>
+                        </View>
+                      );
+                    })()}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Selected Batch Locations & Clinics */}
+              {locsList.length > 0 && (
+                <View style={styles.visitLocsBox}>
+                  <Text style={styles.visitLocsTitle}>
+                    🏥 Planned Doctors &amp; Clinics ({locsList.length}):
+                  </Text>
+                  <View style={styles.visitLocsTags}>
+                    {locsList.map((loc: any, idx: number) => (
+                      <View key={loc.id || idx} style={styles.visitLocChip}>
+                        <Text style={styles.visitLocChipText}>
+                          📍 {loc.name || loc.clinic} {loc.category ? `• ${loc.category}` : ''}
                         </Text>
                       </View>
+                    ))}
+                  </View>
+                </View>
+              )}
 
-                      {/* Approval Status Badge */}
-                      {(() => {
-                        const isApproved = ['APPROVED', 'Approved'].includes(plan.status);
-                        const isRejected = ['REJECTED', 'Rejected'].includes(plan.status);
-                        return (
+              {/* KOL Dr & Activity Details */}
+              <View style={styles.visitNotesBox}>
+                <Text style={styles.visitDoctorText}>
+                  👤 <Text style={{ fontWeight: '700' }}>KOL Dr:</Text> {e.planned_kol_drs || 'General Field Coverage'}
+                </Text>
+                <Text style={styles.visitActivityText}>
+                  📝 <Text style={{ fontWeight: '700' }}>Task:</Text> {e.planned_activity || 'Doctor & Chemist Detailing'}
+                </Text>
+              </View>
+
+              {/* Pending Deviation Request Notice */}
+              {pendingCr && (
+                <View style={styles.pendingCrBox}>
+                  <Text style={styles.pendingCrTitle}>
+                    ⏳ Deviation Request Pending Admin Review: {pendingCr.requested_batch_name || pendingCr.requested_area || 'Route Deviation'}
+                  </Text>
+                  <Text style={styles.pendingCrText}>
+                    Reason: "{pendingCr.reason}"
+                  </Text>
+                </View>
+              )}
+
+              {/* Declined Deviation Request Notice */}
+              {rejectedCr && !pendingCr && (
+                <View style={[styles.pendingCrBox, { backgroundColor: '#FEE2E2', borderColor: '#FCA5A5' }]}>
+                  <Text style={[styles.pendingCrTitle, { color: '#B91C1C' }]}>
+                    ❌ Deviation Request Declined by Admin
+                  </Text>
+                  {rejectedCr.admin_remarks ? (
+                    <Text style={[styles.pendingCrText, { color: '#991B1B' }]}>
+                      Note: "{rejectedCr.admin_remarks}"
+                    </Text>
+                  ) : null}
+                </View>
+              )}
+
+              {/* Action Footer */}
+              {editStatus.canEdit && !isPlanApproved && !isVisitApproved ? (
+                <View style={styles.unapprovedActionRow}>
+                  <TouchableOpacity
+                    style={styles.editVisitBtnNew}
+                    onPress={() => handleOpenEditModal(plan, e)}
+                  >
+                    <Text style={styles.editVisitBtnTextNew}>✏️ Edit Visit</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.removeVisitBtnNew}
+                    onPress={() => handleDeletePunchedEntry(plan, e)}
+                  >
+                    <Text style={styles.removeVisitBtnTextNew}>🗑️ Remove Visit</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.deviationActionBtn,
+                      { flex: 1, marginTop: 0, paddingVertical: 6, minHeight: 32 },
+                      pendingCr ? styles.deviationActionBtnDisabled : styles.deviationActionBtnActive,
+                    ]}
+                    onPress={() => !pendingCr && handleOpenRouteChangeModal(plan, e)}
+                    disabled={Boolean(pendingCr)}
+                  >
+                    <Text style={pendingCr ? styles.deviationBtnTextDisabled : styles.deviationBtnTextActive}>
+                      {pendingCr ? '⏳ Pending' : '🔄 Change Batch'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={[
+                    styles.deviationActionBtn,
+                    pendingCr ? styles.deviationActionBtnDisabled : styles.deviationActionBtnActive,
+                  ]}
+                  onPress={() => !pendingCr && handleOpenRouteChangeModal(plan, e)}
+                  disabled={Boolean(pendingCr)}
+                >
+                  <Text style={pendingCr ? styles.deviationBtnTextDisabled : styles.deviationBtnTextActive}>
+                    {pendingCr
+                      ? '⏳ Deviation Request Pending Admin Review'
+                      : '🔄 Request Route / Batch Change'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          );
+        };
+
+        return (
+          <View style={styles.card}>
+            <Text style={styles.cardHeader}>My Punched Tour Plans ({submittedPlans.length})</Text>
+            <Text style={{ fontSize: 11.5, color: '#64748B', marginBottom: 10 }}>
+              ⏱️ 24-Hour Rule: Unapproved plans can be edited or deleted within 24 hours of submission. Approved plans follow the scheduled date sequence and can be adjusted via Deviation Requests.
+            </Text>
+
+            {/* Unapproved vs Approved Sub-Tabs */}
+            <View style={styles.tpStatusToggleBar}>
+              <TouchableOpacity
+                style={[
+                  styles.tpStatusToggleBtn,
+                  submittedStatusTab === 'UNAPPROVED' && styles.tpStatusToggleBtnUnapprovedActive,
+                ]}
+                onPress={() => setSubmittedStatusTab('UNAPPROVED')}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.tpStatusToggleText,
+                    submittedStatusTab === 'UNAPPROVED' && styles.tpStatusToggleTextUnapprovedActive,
+                  ]}
+                >
+                  ⏳ Unapproved ({unapprovedVisitsCount})
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.tpStatusToggleBtn,
+                  submittedStatusTab === 'APPROVED' && styles.tpStatusToggleBtnApprovedActive,
+                ]}
+                onPress={() => setSubmittedStatusTab('APPROVED')}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.tpStatusToggleText,
+                    submittedStatusTab === 'APPROVED' && styles.tpStatusToggleTextApprovedActive,
+                  ]}
+                >
+                  ✅ Approved ({approvedEntriesFlat.length})
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {submittedPlans.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyText}>No punched plans found yet.</Text>
+              </View>
+            ) : submittedStatusTab === 'UNAPPROVED' ? (
+              unapprovedPlanBuckets.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <Text style={styles.emptyText}>No unapproved tour plan visits pending.</Text>
+                  {approvedEntriesFlat.length > 0 && (
+                    <TouchableOpacity
+                      onPress={() => setSubmittedStatusTab('APPROVED')}
+                      style={{
+                        marginTop: 10,
+                        backgroundColor: '#0F8B5A',
+                        paddingHorizontal: 14,
+                        paddingVertical: 8,
+                        borderRadius: 8,
+                      }}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                        View Approved Schedule ({approvedEntriesFlat.length}) →
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              ) : (
+                unapprovedPlanBuckets.map(({ plan, entries }) => {
+                  const editStatus = getPlanEditStatus(plan);
+                  const isApproved = ['APPROVED', 'Approved'].includes(plan.status);
+                  const isRejected = ['REJECTED', 'Rejected'].includes(plan.status);
+                  return (
+                    <View key={plan.id} style={styles.submittedCard}>
+                      {/* Plan Top Header */}
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                        <View>
+                          <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A' }}>
+                            Month: {plan.month}
+                          </Text>
+                          <Text style={{ fontSize: 10.5, color: '#64748B', marginTop: 2 }}>
+                            Submitted: {formatDateDDMMYYYY(plan.submitted_at)}
+                          </Text>
+                        </View>
+
+                        <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                          <View style={[styles.statusBadge, { backgroundColor: editStatus.badgeBg }]}>
+                            <Text style={[styles.statusBadgeText, { color: editStatus.badgeColor }]}>
+                              {editStatus.badgeText}
+                            </Text>
+                          </View>
+
                           <View
                             style={[
                               styles.statusBadge,
@@ -2213,286 +2606,199 @@ export const MonthlyTpScreen: React.FC<MonthlyTpScreenProps> = ({
                                   : { color: '#B45309' },
                               ]}
                             >
-                              ● {isApproved ? 'Approved' : isRejected ? 'Rejected' : 'Submitted'}
+                              ● {isApproved ? 'Approved' : isRejected ? 'Rejected' : 'Unapproved / Submitted'}
                             </Text>
                           </View>
-                        );
-                      })()}
-                    </View>
-                  </View>
-
-                  {plan.remarks ? (
-                    <Text style={{ fontSize: 11, color: '#334155', marginTop: 6, fontStyle: 'italic' }}>
-                      Remarks: "{plan.remarks}"
-                    </Text>
-                  ) : null}
-
-                  {/* Punched Visits Cards */}
-                  <View style={{ marginTop: 10, borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: 10 }}>
-                    {parseSafeTpEntries(plan.entries).map((e: any, i: number) => {
-                      const entryStatus = String(e.reimbursement_status || '').toUpperCase();
-                      const isPlanApproved = ['APPROVED', 'Approved'].includes(plan.status);
-                      const isVisitApproved =
-                        entryStatus === 'APPROVED' ||
-                        (entryStatus !== 'PENDING' && entryStatus !== 'REJECTED' && isPlanApproved);
-                      const isVisitRejected = entryStatus === 'REJECTED';
-
-                      const pendingCr = mrChangeRequests.find(
-                        (r) =>
-                          r.status === 'PENDING' &&
-                          (r.tour_plan_id === plan.id || r.tour_plan_id === plan.month) &&
-                          (r.tour_plan_item_id === e.id || r.date === e.date),
-                      );
-                      const rejectedCr = mrChangeRequests.find(
-                        (r) =>
-                          r.status === 'REJECTED' &&
-                          (r.tour_plan_id === plan.id || r.tour_plan_id === plan.month) &&
-                          (r.tour_plan_item_id === e.id || r.date === e.date),
-                      );
-
-                      const locsList: any[] = (() => {
-                        if (Array.isArray(e.selected_locations) && e.selected_locations.length > 0) {
-                          return e.selected_locations;
-                        }
-                        if (Array.isArray(e.location_ids) && e.location_ids.length > 0) {
-                          const matched = mrLocations.filter((l) => e.location_ids.includes(l.id));
-                          if (matched.length > 0) return matched;
-                        }
-                        if (e.route_batch_id || e.route_batch_code) {
-                          const foundBatch = allHqBatches.find(
-                            (b) => b.id === e.route_batch_id || b.batch_code === e.route_batch_code,
-                          );
-                          if (foundBatch?.locations && foundBatch.locations.length > 0) {
-                            return foundBatch.locations;
-                          }
-                          const matchedByBatch = mrLocations.filter(
-                            (l) =>
-                              (l.batch_id && (l.batch_id === e.route_batch_id || l.batch_id === e.route_batch_code)) ||
-                              (l.batch_code && l.batch_code.toLowerCase() === (e.route_batch_code || '').toLowerCase()),
-                          );
-                          if (matchedByBatch.length > 0) return matchedByBatch;
-                        }
-                        return [];
-                      })();
-
-                      const destinationName =
-                        e.destination || e.planned_area || e.route_batch_name || 'Field Territory';
-
-                      return (
-                        <View key={e.id || i} style={styles.visitDetailCard}>
-                          {/* Card Top: Date & Work Type + Approval Status */}
-                          <View style={styles.visitHeaderRow}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                              <View style={styles.visitDatePill}>
-                                <Text style={styles.visitDateText}>📅 {formatDateDDMMYYYY(e.date)}</Text>
-                              </View>
-                              <View style={styles.visitWorkTypePill}>
-                                <Text style={styles.visitWorkTypeText}>{e.work_type}</Text>
-                              </View>
-                            </View>
-
-                            <View
-                              style={[
-                                styles.statusBadge,
-                                isVisitApproved
-                                  ? { backgroundColor: '#DCFCE7', borderColor: '#86EFAC', borderWidth: 1 }
-                                  : isVisitRejected
-                                  ? { backgroundColor: '#FEE2E2', borderColor: '#FCA5A5', borderWidth: 1 }
-                                  : { backgroundColor: '#FEF3C7', borderColor: '#FCD34D', borderWidth: 1 },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.statusBadgeText,
-                                  isVisitApproved
-                                    ? { color: '#15803D' }
-                                    : isVisitRejected
-                                    ? { color: '#B91C1C' }
-                                    : { color: '#B45309' },
-                                ]}
-                              >
-                                ● {isVisitApproved ? 'Approved' : isVisitRejected ? 'Rejected' : 'Submitted (Pending Review)'}
-                              </Text>
-                            </View>
-                          </View>
-
-                          {/* Planned Destination & Eye View Button */}
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
-                            <Text style={[styles.visitDestTitle, { marginTop: 0, flex: 1, marginRight: 8 }]}>
-                              📍 Destination: <Text style={{ color: '#0369A1' }}>{destinationName}</Text>
-                            </Text>
-                            <TouchableOpacity
-                              style={{
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                gap: 4,
-                                backgroundColor: '#EFF6FF',
-                                borderWidth: 1,
-                                borderColor: '#BFDBFE',
-                                paddingHorizontal: 8,
-                                paddingVertical: 3.5,
-                                borderRadius: 6,
-                              }}
-                              onPress={() => openViewLocationTasksModal(e, plan, locsList)}
-                            >
-                              <Text style={{ fontSize: 13 }}>👁️</Text>
-                              <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#1D4ED8' }}>
-                                View Tasks ({locsList.length})
-                              </Text>
-                            </TouchableOpacity>
-                          </View>
-                          <Text style={styles.visitHqSub}>
-                            🏛️ HQ: {e.hq_name || activeHqName}
-                          </Text>
-
-                          {/* Route Circuit & Mileage */}
-                          {e.route ? (
-                            <View style={styles.visitRouteBox}>
-                              <Text style={styles.visitRouteCode}>
-                                🛣️ {e.route_batch_code ? `${e.route_batch_code}: ` : ''}{e.route}
-                              </Text>
-                              <View style={styles.visitDistRow}>
-                                <Text style={styles.visitDistBadge}>
-                                  🚗 Travel Distance: {e.distance_km || 0} km (Round Trip)
-                                </Text>
-                                {(() => {
-                                  const batchCode = e.route_batch_code || e.batch_code || '';
-                                  const dateStr = (e.date || '').slice(0, 10);
-                                  const matchedTasks = userTasks.filter((t: any) => {
-                                    const td = (t.date || t.created_at || '').slice(0, 10);
-                                    const matchD = !td || td === dateStr;
-                                    const matchB =
-                                      (batchCode && (t.batch_code === batchCode || t.route_batch_code === batchCode)) ||
-                                      (e.route_batch_id && (t.batch_id === e.route_batch_id || t.route_batch_id === e.route_batch_id));
-                                    return matchD && matchB;
-                                  });
-                                  const totalTasks = matchedTasks.length;
-                                  const completedTasks = matchedTasks.filter((t: any) => t.status === 'COMPLETED').length;
-                                  const isAllDone = totalTasks > 0 && completedTasks === totalTasks;
-
-                                  if (totalTasks === 0) return null;
-
-                                  return (
-                                    <View style={[styles.visitAmountBadge, { backgroundColor: isAllDone ? '#DCFCE7' : '#F1F5F9', borderColor: isAllDone ? '#86EFAC' : '#CBD5E1', borderWidth: 1 }]}>
-                                      <Text style={{ fontSize: 11, fontWeight: '700', color: isAllDone ? '#166534' : '#475569' }}>
-                                        {isAllDone ? '✅ 100% Tasks Completed' : `📋 Tasks: ${completedTasks}/${totalTasks} Completed`}
-                                      </Text>
-                                    </View>
-                                  );
-                                })()}
-                              </View>
-                            </View>
-                          ) : null}
-
-                          {/* Selected Batch Locations & Clinics */}
-                          {locsList.length > 0 && (
-                            <View style={styles.visitLocsBox}>
-                              <Text style={styles.visitLocsTitle}>
-                                🏥 Planned Doctors &amp; Clinics ({locsList.length}):
-                              </Text>
-                              <View style={styles.visitLocsTags}>
-                                {locsList.map((loc: any, idx: number) => (
-                                  <View key={loc.id || idx} style={styles.visitLocChip}>
-                                    <Text style={styles.visitLocChipText}>
-                                      📍 {loc.name || loc.clinic} {loc.category ? `• ${loc.category}` : ''}
-                                    </Text>
-                                  </View>
-                                ))}
-                              </View>
-                            </View>
-                          )}
-
-                          {/* KOL Dr & Activity Details */}
-                          <View style={styles.visitNotesBox}>
-                            <Text style={styles.visitDoctorText}>
-                              👤 <Text style={{ fontWeight: '700' }}>KOL Dr:</Text> {e.planned_kol_drs || 'General Field Coverage'}
-                            </Text>
-                            <Text style={styles.visitActivityText}>
-                              📝 <Text style={{ fontWeight: '700' }}>Task:</Text> {e.planned_activity || 'Doctor & Chemist Detailing'}
-                            </Text>
-                          </View>
-
-                          {/* Pending Deviation Request Notice */}
-                          {pendingCr && (
-                            <View style={styles.pendingCrBox}>
-                              <Text style={styles.pendingCrTitle}>
-                                ⏳ Deviation Request Pending Admin Review: {pendingCr.requested_batch_name || pendingCr.requested_area || 'Route Deviation'}
-                              </Text>
-                              <Text style={styles.pendingCrText}>
-                                Reason: "{pendingCr.reason}"
-                              </Text>
-                            </View>
-                          )}
-
-                          {/* Declined Deviation Request Notice */}
-                          {rejectedCr && !pendingCr && (
-                            <View style={[styles.pendingCrBox, { backgroundColor: '#FEE2E2', borderColor: '#FCA5A5' }]}>
-                              <Text style={[styles.pendingCrTitle, { color: '#B91C1C' }]}>
-                                ❌ Deviation Request Declined by Admin
-                              </Text>
-                              {rejectedCr.admin_remarks ? (
-                                <Text style={[styles.pendingCrText, { color: '#991B1B' }]}>
-                                  Note: "{rejectedCr.admin_remarks}"
-                                </Text>
-                              ) : null}
-                            </View>
-                          )}
-
-                          {/* Action Footer */}
-                          {editStatus.canEdit && !isPlanApproved ? (
-                            <View style={styles.unapprovedActionRow}>
-                              <TouchableOpacity
-                                style={styles.editVisitBtnNew}
-                                onPress={() => handleOpenEditModal(plan, e)}
-                              >
-                                <Text style={styles.editVisitBtnTextNew}>✏️ Edit Visit</Text>
-                              </TouchableOpacity>
-                              <TouchableOpacity
-                                style={styles.removeVisitBtnNew}
-                                onPress={() => handleDeletePunchedEntry(plan, e)}
-                              >
-                                <Text style={styles.removeVisitBtnTextNew}>🗑️ Remove Visit</Text>
-                              </TouchableOpacity>
-                              <TouchableOpacity
-                                style={[
-                                  styles.deviationActionBtn,
-                                  { flex: 1, marginTop: 0, paddingVertical: 6, minHeight: 32 },
-                                  pendingCr ? styles.deviationActionBtnDisabled : styles.deviationActionBtnActive,
-                                ]}
-                                onPress={() => !pendingCr && handleOpenRouteChangeModal(plan, e)}
-                                disabled={Boolean(pendingCr)}
-                              >
-                                <Text style={pendingCr ? styles.deviationBtnTextDisabled : styles.deviationBtnTextActive}>
-                                  {pendingCr ? '⏳ Pending' : '🔄 Change Batch'}
-                                </Text>
-                              </TouchableOpacity>
-                            </View>
-                          ) : (
-                            <TouchableOpacity
-                              style={[
-                                styles.deviationActionBtn,
-                                pendingCr ? styles.deviationActionBtnDisabled : styles.deviationActionBtnActive,
-                              ]}
-                              onPress={() => !pendingCr && handleOpenRouteChangeModal(plan, e)}
-                              disabled={Boolean(pendingCr)}
-                            >
-                              <Text style={pendingCr ? styles.deviationBtnTextDisabled : styles.deviationBtnTextActive}>
-                                {pendingCr
-                                  ? '⏳ Deviation Request Pending Admin Review'
-                                  : '🔄 Request Route / Batch Change'}
-                              </Text>
-                            </TouchableOpacity>
-                          )}
                         </View>
-                      );
-                    })}
+                      </View>
+
+                      {plan.remarks ? (
+                        <Text style={{ fontSize: 11, color: '#334155', marginTop: 6, fontStyle: 'italic' }}>
+                          Remarks: "{plan.remarks}"
+                        </Text>
+                      ) : null}
+
+                      <View style={{ marginTop: 10, borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: 10 }}>
+                        {entries.map((e: any, i: number) => renderVisitCard(plan, e, i))}
+                      </View>
+                    </View>
+                  );
+                })
+              )
+            ) : (
+              /* APPROVED TAB: Date Filter + Sorted Date Sequence */
+              <View>
+                <View style={styles.approvedFilterCard}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#166534', textTransform: 'uppercase' }}>
+                      Approved Schedule • Sorted Date Sequence
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => setApprovedSortAsc((prev) => !prev)}
+                      style={{ backgroundColor: '#DCFCE7', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, borderWidth: 1, borderColor: '#86EFAC' }}
+                    >
+                      <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#166534' }}>
+                        {approvedSortAsc ? 'Date ↑ Earliest' : 'Date ↓ Latest'}
+                      </Text>
+                    </TouchableOpacity>
                   </View>
+
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    <View style={{ flexDirection: 'row', gap: 6 }}>
+                      <TouchableOpacity
+                        onPress={() => setApprovedDateFilterMode('ALL')}
+                        style={[
+                          styles.approvedDateChip,
+                          approvedDateFilterMode === 'ALL' && styles.approvedDateChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.approvedDateChipText,
+                            approvedDateFilterMode === 'ALL' && styles.approvedDateChipTextActive,
+                          ]}
+                        >
+                          All ({approvedEntriesFlat.length})
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        onPress={() => setApprovedDateFilterMode('TODAY')}
+                        style={[
+                          styles.approvedDateChip,
+                          approvedDateFilterMode === 'TODAY' && styles.approvedDateChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.approvedDateChipText,
+                            approvedDateFilterMode === 'TODAY' && styles.approvedDateChipTextActive,
+                          ]}
+                        >
+                          Today ({todayApprovedCount})
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        onPress={() => setApprovedDateFilterMode('UPCOMING')}
+                        style={[
+                          styles.approvedDateChip,
+                          approvedDateFilterMode === 'UPCOMING' && styles.approvedDateChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.approvedDateChipText,
+                            approvedDateFilterMode === 'UPCOMING' && styles.approvedDateChipTextActive,
+                          ]}
+                        >
+                          Upcoming ({upcomingApprovedCount})
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        onPress={() => setApprovedDateFilterMode('CUSTOM')}
+                        style={[
+                          styles.approvedDateChip,
+                          approvedDateFilterMode === 'CUSTOM' && styles.approvedDateChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.approvedDateChipText,
+                            approvedDateFilterMode === 'CUSTOM' && styles.approvedDateChipTextActive,
+                          ]}
+                        >
+                          Pick Date
+                        </Text>
+                      </TouchableOpacity>
+
+                      {distinctApprovedDates.map((dIso) => {
+                        const isPicked =
+                          approvedDateFilterMode === 'CUSTOM' &&
+                          toApiDateYYYYMMDD(approvedCustomDate) === dIso;
+                        return (
+                          <TouchableOpacity
+                            key={dIso}
+                            onPress={() => {
+                              setApprovedCustomDate(dIso);
+                              setApprovedDateFilterMode('CUSTOM');
+                            }}
+                            style={[
+                              styles.approvedDateChip,
+                              isPicked && styles.approvedDateChipActive,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.approvedDateChipText,
+                                isPicked && styles.approvedDateChipTextActive,
+                              ]}
+                            >
+                              📅 {formatDateDDMMYYYY(dIso)}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </ScrollView>
+
+                  {approvedDateFilterMode === 'CUSTOM' && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
+                      <TextInput
+                        style={[styles.textInput, { flex: 1, backgroundColor: '#FFFFFF' }]}
+                        value={approvedCustomDate}
+                        onChangeText={setApprovedCustomDate}
+                        placeholder="YYYY-MM-DD or DD-MM-YYYY"
+                        placeholderTextColor="#94A3B8"
+                      />
+                      <TouchableOpacity
+                        onPress={() => {
+                          setApprovedCustomDate('');
+                          setApprovedDateFilterMode('ALL');
+                        }}
+                        style={{ backgroundColor: '#1E293B', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6 }}
+                      >
+                        <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>Reset</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
                 </View>
-              );
-            })
-          )}
-        </View>
-      )}
+
+                {filteredApprovedEntries.length === 0 ? (
+                  <View style={styles.emptyBox}>
+                    <Text style={styles.emptyText}>
+                      {approvedEntriesFlat.length === 0
+                        ? 'No approved tour plan visits yet.'
+                        : 'No approved visits match the selected date filter.'}
+                    </Text>
+                    {approvedEntriesFlat.length > 0 && approvedDateFilterMode !== 'ALL' && (
+                      <TouchableOpacity
+                        onPress={() => setApprovedDateFilterMode('ALL')}
+                        style={{
+                          marginTop: 10,
+                          backgroundColor: '#0F8B5A',
+                          paddingHorizontal: 14,
+                          paddingVertical: 8,
+                          borderRadius: 8,
+                        }}
+                      >
+                        <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                          Show All Approved ({approvedEntriesFlat.length})
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                ) : (
+                  filteredApprovedEntries.map((item, idx) =>
+                    renderVisitCard(item.plan, item.entry, idx, { approvedSequenceIndex: idx }),
+                  )
+                )}
+              </View>
+            )}
+          </View>
+        );
+      })()}
     </ScrollView>
 
       {/* Calendar Picker Modal */}
@@ -4425,5 +4731,70 @@ const styles = StyleSheet.create({
   reimbursementStatusBadgeText: {
     fontSize: 9.5,
     fontWeight: '800',
+  },
+  tpStatusToggleBar: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 8,
+    padding: 4,
+    gap: 6,
+    marginBottom: 12,
+  },
+  tpStatusToggleBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tpStatusToggleBtnUnapprovedActive: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+  },
+  tpStatusToggleBtnApprovedActive: {
+    backgroundColor: '#DCFCE7',
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+  },
+  tpStatusToggleText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  tpStatusToggleTextUnapprovedActive: {
+    color: '#B45309',
+  },
+  tpStatusToggleTextApprovedActive: {
+    color: '#15803D',
+  },
+  approvedFilterCard: {
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 10,
+  },
+  approvedDateChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  approvedDateChipActive: {
+    backgroundColor: '#0F8B5A',
+    borderColor: '#0F8B5A',
+  },
+  approvedDateChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  approvedDateChipTextActive: {
+    color: '#FFFFFF',
   },
 });

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   CheckSquare,
   CheckCircle2,
@@ -59,6 +59,15 @@ interface SuspendedTaskItem {
 }
 
 const MR_SUSPENDED_WINDOW_MS = 4 * 24 * 60 * 60 * 1000;
+
+const getLocalIsoDate = (offsetDays = 0): string => {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
 
 const normalizeTaskDateKey = (dateStr?: string, fallbackIso?: string): string => {
   const raw = (dateStr || fallbackIso || '').trim();
@@ -137,6 +146,10 @@ export const ApprovalsView: React.FC = () => {
     } catch {}
   }, [filterType, filterStatus]);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isLoadingSuspended, setIsLoadingSuspended] = useState(false);
+  const [suspendedDateMode, setSuspendedDateMode] = useState<'TODAY' | 'TOMORROW' | 'CUSTOM' | 'ALL'>('TODAY');
+  const [suspendedCustomDate, setSuspendedCustomDate] = useState<string>(() => getLocalIsoDate(0));
+  const suspendedReqIdRef = useRef<number>(0);
   const [unsuspendingId, setUnsuspendingId] = useState<string | null>(null);
   const [bulkUnsuspendingDate, setBulkUnsuspendingDate] = useState<string | null>(null);
   const [expandedSuspendedDates, setExpandedSuspendedDates] = useState<Record<string, boolean>>({});
@@ -160,7 +173,58 @@ export const ApprovalsView: React.FC = () => {
   const [comment, setComment] = useState('');
 
   
-  const fetchData = async () => {
+  const activeSuspendedDate =
+    suspendedDateMode === 'TODAY'
+      ? getLocalIsoDate(0)
+      : suspendedDateMode === 'TOMORROW'
+      ? getLocalIsoDate(1)
+      : suspendedDateMode === 'CUSTOM'
+      ? suspendedCustomDate
+      : '';
+
+  const fetchSuspendedTasks = useCallback(async () => {
+    const reqId = ++suspendedReqIdRef.current;
+    setIsLoadingSuspended(true);
+    try {
+      const apiUrl = getApiBaseUrl();
+      const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
+      const headers = {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+      const params = new URLSearchParams({ status: 'SUSPENDED' });
+      if (suspendedDateMode !== 'ALL' && activeSuspendedDate) {
+        params.set('startDate', activeSuspendedDate);
+        params.set('endDate', activeSuspendedDate);
+        if (suspendedDateMode === 'TODAY' || suspendedDateMode === 'CUSTOM') {
+          params.set('includeSuspendedAt', 'true');
+        }
+      }
+
+      const tasksRes = await fetch(`${apiUrl}/tasks?${params.toString()}`, { headers }).catch(() => null);
+      if (reqId !== suspendedReqIdRef.current) return;
+      if (tasksRes && tasksRes.ok) {
+        const allTasks = await tasksRes.json();
+        if (reqId !== suspendedReqIdRef.current) return;
+        if (Array.isArray(allTasks)) {
+          const deletedIds = getDeletedTaskIds();
+          const susp = allTasks.filter(
+            (t: any) => t.status === 'SUSPENDED' && !deletedIds.has(t.id),
+          );
+          setSuspendedTasks(susp);
+        } else {
+          setSuspendedTasks([]);
+        }
+      }
+    } catch (err) {
+      console.warn('Error fetching suspended tasks:', err);
+    } finally {
+      if (reqId === suspendedReqIdRef.current) {
+        setIsLoadingSuspended(false);
+      }
+    }
+  }, [suspendedDateMode, activeSuspendedDate]);
+
+  const fetchData = useCallback(async () => {
     try {
       const apiUrl = getApiBaseUrl();
       const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
@@ -168,13 +232,11 @@ export const ApprovalsView: React.FC = () => {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       };
 
-      
       const apprRes = await fetch(`${apiUrl}/approvals/pending`, { headers }).catch(() => null);
       if (apprRes && apprRes.ok) {
         const data = await apprRes.json();
         const storedDecisions = getStoredDecisions();
         if (Array.isArray(data)) {
-          
           const filtered = data.filter((a: any) => a.entity_type !== 'EXPENSE');
           const mapped: ApprovalItem[] = filtered.map((a: any) => {
             const dec = storedDecisions[a.id] || (a.entity_id ? storedDecisions[a.entity_id] : undefined);
@@ -196,21 +258,6 @@ export const ApprovalsView: React.FC = () => {
         }
       }
 
-      
-      const tasksRes = await fetch(`${apiUrl}/tasks`, { headers }).catch(() => null);
-      if (tasksRes && tasksRes.ok) {
-        const allTasks = await tasksRes.json();
-        if (Array.isArray(allTasks)) {
-          const deletedIds = getDeletedTaskIds();
-          const susp = allTasks.filter(
-            (t: any) => t.status === 'SUSPENDED' && !deletedIds.has(t.id)
-          );
-          setSuspendedTasks(susp);
-        } else {
-          setSuspendedTasks([]);
-        }
-      }
-
       // Fetch Route Change Requests
       const rcrRes = await fetch(`${apiUrl}/tour-plans/route-change-requests`, { headers }).catch(() => null);
       if (rcrRes && rcrRes.ok) {
@@ -220,9 +267,9 @@ export const ApprovalsView: React.FC = () => {
         }
       }
     } catch (err) {
-      console.warn('Error fetching approvals & suspended tasks:', err);
+      console.warn('Error fetching approvals & route changes:', err);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchData();
@@ -230,7 +277,15 @@ export const ApprovalsView: React.FC = () => {
       if (!document.hidden) fetchData();
     }, 25000);
     return () => clearInterval(interval);
-  }, []);
+  }, [fetchData]);
+
+  useEffect(() => {
+    fetchSuspendedTasks();
+    const interval = setInterval(() => {
+      if (!document.hidden) fetchSuspendedTasks();
+    }, 25000);
+    return () => clearInterval(interval);
+  }, [fetchSuspendedTasks]);
 
   
   const handleLeaveDecision = async (id: string, action: 'APPROVE' | 'REJECT') => {
@@ -393,10 +448,18 @@ export const ApprovalsView: React.FC = () => {
     setBulkUnsuspendingDate(null);
   };
 
+  const isSuspendedGroupExpanded = (dateKey: string): boolean => {
+    if (suspendedDateMode !== 'ALL') {
+      return expandedSuspendedDates[dateKey] !== false;
+    }
+    return Boolean(expandedSuspendedDates[dateKey]);
+  };
+
   const toggleSuspendedDateGroup = (dateKey: string) => {
+    const currentlyExpanded = isSuspendedGroupExpanded(dateKey);
     setExpandedSuspendedDates((prev) => ({
       ...prev,
-      [dateKey]: !prev[dateKey],
+      [dateKey]: !currentlyExpanded,
     }));
   };
 
@@ -448,20 +511,22 @@ export const ApprovalsView: React.FC = () => {
   
   const handleClearAllSuspendedTasks = async () => {
     const idsToClear = suspendedTasks.map((t) => t.id);
+    const scopeText =
+      suspendedDateMode === 'ALL'
+        ? `all ${suspendedTasks.length} suspended task(s)`
+        : `${suspendedTasks.length} suspended task(s) for ${formatDateDDMMYYYY(activeSuspendedDate)}`;
     showCenteredNotice({
-      title: 'Clear All Suspended Tasks',
-      message: `Are you sure you want to permanently delete all ${suspendedTasks.length} suspended task(s)?\n\nThis will clear your Approval Hub completely.`,
+      title: suspendedDateMode === 'ALL' ? 'Clear All Suspended Tasks' : 'Clear Filtered Suspended Tasks',
+      message: `Are you sure you want to permanently delete ${scopeText}?\n\nThis will clear them from your Approval Hub.`,
       type: 'confirm',
-      confirmText: 'Clear All Tasks',
+      confirmText: 'Clear Tasks',
       cancelText: 'Cancel',
       onConfirm: async () => {
-        
         markTaskAsDeleted(idsToClear);
         setSuspendedTasks([]);
         window.dispatchEvent(new Event('ahtri_approvals_updated'));
         window.dispatchEvent(new Event('ahtri_tasks_updated'));
 
-        
         try {
           const apiUrl = getApiBaseUrl();
           const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
@@ -469,10 +534,13 @@ export const ApprovalsView: React.FC = () => {
             'Content-Type': 'application/json',
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           };
-          
-          await fetch(`${apiUrl}/tasks/purge-suspended`, { method: 'POST', headers: hdrs }).catch(() => null);
-          
+
+          if (suspendedDateMode === 'ALL') {
+            await fetch(`${apiUrl}/tasks/purge-suspended`, { method: 'POST', headers: hdrs }).catch(() => null);
+          }
+
           for (const id of idsToClear) {
+            fetch(`${apiUrl}/tasks/${id}`, { method: 'DELETE', headers: hdrs }).catch(() => null);
             fetch(`${apiUrl}/tasks/${id}`, {
               method: 'PATCH',
               headers: hdrs,
@@ -482,8 +550,8 @@ export const ApprovalsView: React.FC = () => {
         } catch {}
 
         showCenteredNotice({
-          title: 'Approval Hub Cleared',
-          message: 'All suspended tasks have been deleted.',
+          title: 'Suspended Tasks Cleared',
+          message: `Deleted ${idsToClear.length} suspended task(s).`,
           type: 'success',
         });
       },
@@ -599,11 +667,15 @@ export const ApprovalsView: React.FC = () => {
 
   const allSuspendedExpanded =
     suspendedDateGroups.length > 0 &&
-    suspendedDateGroups.every((g) => Boolean(expandedSuspendedDates[g.dateKey]));
+    suspendedDateGroups.every((g) => isSuspendedGroupExpanded(g.dateKey));
 
   const toggleAllSuspendedGroups = () => {
     if (allSuspendedExpanded) {
-      setExpandedSuspendedDates({});
+      const next: Record<string, boolean> = {};
+      suspendedDateGroups.forEach((g) => {
+        next[g.dateKey] = false;
+      });
+      setExpandedSuspendedDates(next);
     } else {
       const next: Record<string, boolean> = {};
       suspendedDateGroups.forEach((g) => {
@@ -758,6 +830,154 @@ export const ApprovalsView: React.FC = () => {
         </div>
       </div>
 
+      {/* Suspended Tasks Date Filter Controls */}
+      {(filterType === 'ALL' || filterType === 'SUSPENDED_TASK') && filterStatus === 'PENDING' && (
+        <div
+          style={{
+            padding: '10px 14px',
+            background: '#FFF8F8',
+            borderBottom: '1px solid #FECACA',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '8px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+            <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#991B1B', display: 'inline-flex', alignItems: 'center', gap: '5px', marginRight: '4px' }}>
+              <Calendar size={13} color="#DC2626" />
+              Suspended Tasks Date:
+            </span>
+            <button
+              type="button"
+              onClick={() => setSuspendedDateMode('TODAY')}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '6px',
+                border: suspendedDateMode === 'TODAY' ? '1px solid #DC2626' : '1px solid #E2E8F0',
+                background: suspendedDateMode === 'TODAY' ? '#DC2626' : '#FFFFFF',
+                color: suspendedDateMode === 'TODAY' ? '#FFFFFF' : '#475569',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => setSuspendedDateMode('TOMORROW')}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '6px',
+                border: suspendedDateMode === 'TOMORROW' ? '1px solid #DC2626' : '1px solid #E2E8F0',
+                background: suspendedDateMode === 'TOMORROW' ? '#DC2626' : '#FFFFFF',
+                color: suspendedDateMode === 'TOMORROW' ? '#FFFFFF' : '#475569',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Tomorrow
+            </button>
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                background: suspendedDateMode === 'CUSTOM' ? '#FEE2E2' : '#FFFFFF',
+                border: suspendedDateMode === 'CUSTOM' ? '1px solid #DC2626' : '1px solid #E2E8F0',
+                borderRadius: '6px',
+                padding: '2px 6px',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setSuspendedDateMode('CUSTOM')}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: suspendedDateMode === 'CUSTOM' ? '#991B1B' : '#475569',
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  padding: '2px 4px',
+                }}
+              >
+                Select Date:
+              </button>
+              <input
+                type="date"
+                value={suspendedCustomDate}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val) {
+                    setSuspendedCustomDate(val);
+                    setSuspendedDateMode('CUSTOM');
+                  } else {
+                    setSuspendedCustomDate(getLocalIsoDate(0));
+                    setSuspendedDateMode('TODAY');
+                  }
+                }}
+                style={{
+                  border: 'none',
+                  outline: 'none',
+                  background: 'transparent',
+                  fontSize: '11.5px',
+                  fontWeight: 600,
+                  color: '#0F172A',
+                  cursor: 'pointer',
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setSuspendedDateMode('ALL')}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '6px',
+                border: suspendedDateMode === 'ALL' ? '1px solid #334155' : '1px solid #CBD5E1',
+                background: suspendedDateMode === 'ALL' ? '#334155' : '#F8FAFC',
+                color: suspendedDateMode === 'ALL' ? '#FFFFFF' : '#475569',
+                fontSize: '11.5px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+              title="Load suspended tasks across all dates"
+            >
+              All Dates
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#7F1D1D' }}>
+              {isLoadingSuspended
+                ? 'Loading suspended tasks...'
+                : `${pendingSuspendedCount} suspended task${pendingSuspendedCount === 1 ? '' : 's'} (${suspendedDateMode === 'ALL' ? 'All Dates' : formatDateDDMMYYYY(activeSuspendedDate)})`}
+            </span>
+            {!isLoadingSuspended && pendingSuspendedCount === 0 && suspendedDateMode !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSuspendedDateMode('ALL')}
+                style={{
+                  padding: '3px 8px',
+                  borderRadius: '5px',
+                  border: '1px solid #FCA5A5',
+                  background: '#FFFFFF',
+                  color: '#B91C1C',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Check All Dates
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Main Table */}
       <div className="enterprise-table-wrapper desktop-table-view">
         <table className="enterprise-table">
@@ -804,7 +1024,7 @@ export const ApprovalsView: React.FC = () => {
                 )}
                 {filterStatus === 'PENDING' &&
                   suspendedDateGroups.map((group) => {
-                    const isExpanded = Boolean(expandedSuspendedDates[group.dateKey]);
+                    const isExpanded = isSuspendedGroupExpanded(group.dateKey);
                     const isBatchBusy = bulkUnsuspendingDate === group.dateKey;
                     return (
                       <React.Fragment key={`susp-group-${group.dateKey}`}>
@@ -1206,7 +1426,7 @@ export const ApprovalsView: React.FC = () => {
             </div>
           )}
           {(filterType === 'ALL' || filterType === 'SUSPENDED_TASK') && filterStatus === 'PENDING' && suspendedDateGroups.map((group) => {
-            const isExpanded = Boolean(expandedSuspendedDates[group.dateKey]);
+            const isExpanded = isSuspendedGroupExpanded(group.dateKey);
             const isBatchBusy = bulkUnsuspendingDate === group.dateKey;
             return (
               <div
@@ -1375,17 +1595,62 @@ export const ApprovalsView: React.FC = () => {
       </div>
 
       {/* Centered Empty State (visible across both Desktop and Mobile) */}
-      {(filterStatus === 'PENDING' ? suspendedTasks.length === 0 : resolvedTasks.length === 0) &&
-        approvals.filter((a) => (filterStatus === 'PENDING' ? a.status === 'PENDING' : filterStatus === 'RESOLVED' ? (a.status === 'APPROVED' || a.status === 'REJECTED') : true)).length === 0 &&
-        routeChangeRequests.filter((r) => (filterStatus === 'PENDING' ? r.status === 'PENDING' : filterStatus === 'RESOLVED' ? (r.status === 'APPROVED' || r.status === 'REJECTED') : true)).length === 0 && (
-        <div style={{ background: '#FFFFFF', border: '1px solid var(--color-border)', borderRadius: '8px', textAlign: 'center', padding: '36px 16px', color: '#64748B', marginTop: '12px' }}>
-          <CheckCircle2 size={32} color="#0F8B5A" style={{ display: 'block', margin: '0 auto 8px' }} />
-          <div style={{ fontWeight: 700, fontSize: '14px', color: '#0F172A' }}>No Approvals Matching Filter</div>
-          <div style={{ fontSize: '12.5px', marginTop: 4 }}>
-            All leave applications, route change requests, and suspended tasks in this view are resolved.
+      {(() => {
+        const showSusp = filterType === 'ALL' || filterType === 'SUSPENDED_TASK';
+        const showLeave = filterType === 'ALL' || filterType === 'LEAVE';
+        const showRcr = filterType === 'ALL' || filterType === 'ROUTE_CHANGE';
+        const visibleSuspCount = showSusp
+          ? filterStatus === 'PENDING'
+            ? suspendedTasks.length
+            : resolvedTasks.length
+          : 0;
+        const visibleLeaveCount = showLeave
+          ? approvals.filter((a) =>
+              filterStatus === 'PENDING'
+                ? a.status === 'PENDING'
+                : filterStatus === 'RESOLVED'
+                ? a.status === 'APPROVED' || a.status === 'REJECTED'
+                : true,
+            ).length
+          : 0;
+        const visibleRcrCount = showRcr
+          ? routeChangeRequests.filter((r) =>
+              filterStatus === 'PENDING'
+                ? r.status === 'PENDING'
+                : filterStatus === 'RESOLVED'
+                ? r.status === 'APPROVED' || r.status === 'REJECTED'
+                : true,
+            ).length
+          : 0;
+
+        if (visibleSuspCount + visibleLeaveCount + visibleRcrCount > 0) return null;
+
+        return (
+          <div style={{ background: '#FFFFFF', border: '1px solid var(--color-border)', borderRadius: '8px', textAlign: 'center', padding: '36px 16px', color: '#64748B', marginTop: '12px' }}>
+            <CheckCircle2 size={32} color="#0F8B5A" style={{ display: 'block', margin: '0 auto 8px' }} />
+            <div style={{ fontWeight: 700, fontSize: '14px', color: '#0F172A' }}>
+              {filterType === 'SUSPENDED_TASK' && filterStatus === 'PENDING' && suspendedDateMode !== 'ALL'
+                ? `No Suspended Tasks for ${formatDateDDMMYYYY(activeSuspendedDate)}`
+                : 'No Approvals Matching Filter'}
+            </div>
+            <div style={{ fontSize: '12.5px', marginTop: 4 }}>
+              {filterType === 'SUSPENDED_TASK' && filterStatus === 'PENDING' && suspendedDateMode !== 'ALL'
+                ? 'No suspended tasks match the selected date filter. Switch to All Dates or pick another date above.'
+                : 'All leave applications, route change requests, and suspended tasks in this view are resolved.'}
+            </div>
+            {filterType === 'SUSPENDED_TASK' && filterStatus === 'PENDING' && suspendedDateMode !== 'ALL' && (
+              <button
+                type="button"
+                className="btn-enterprise secondary sm"
+                onClick={() => setSuspendedDateMode('ALL')}
+                style={{ marginTop: 12 }}
+              >
+                Show All Dates
+              </button>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Decision Modal for Leave / DCR */}
       {activeModal && (

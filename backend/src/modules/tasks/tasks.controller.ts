@@ -142,13 +142,17 @@ export class TasksController {
     @Query('status') status?: string,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
+    @Query('includeSuspendedAt') includeSuspendedAt?: string,
     @CurrentUser() user?: any,
   ) {
     const effectiveMrId = user?.role === 'MR' ? user.id : mrId;
     const isMr = user?.role === 'MR';
     return this.tasksService.getAdminTasks(
       { mr_id: effectiveMrId, status, startDate, endDate },
-      { excludeStaleSuspended: isMr },
+      {
+        excludeStaleSuspended: isMr,
+        includeSuspendedAt: includeSuspendedAt === 'true' || includeSuspendedAt === '1',
+      },
     );
   }
 

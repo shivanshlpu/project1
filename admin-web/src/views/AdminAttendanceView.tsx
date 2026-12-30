@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { escapeHtml } from '../utils/htmlSanitizer';
 import {
   Clock,
@@ -65,6 +65,62 @@ interface AttendanceSettingsData {
   updated_by?: string;
 }
 
+const getLocalIsoDate = (d = new Date()): string => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const getLocalMonthKey = (d = new Date()): string => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+};
+
+const getMonthBounds = (monthKey: string): { start: string; end: string } => {
+  const match = monthKey.match(/^(\d{4})-(\d{2})$/);
+  if (!match) {
+    return getMonthBounds(getLocalMonthKey());
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const lastDay = new Date(year, month, 0).getDate();
+  return {
+    start: `${match[1]}-${match[2]}-01`,
+    end: `${match[1]}-${match[2]}-${String(lastDay).padStart(2, '0')}`,
+  };
+};
+
+const formatMonthDisplay = (monthKey: string): string => {
+  const match = monthKey.match(/^(\d{4})-(\d{2})$/);
+  if (!match) return monthKey;
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, 1);
+  return d.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+};
+
+const generateAttendanceMonthOptions = (selectedMonth: string) => {
+  const currentKey = getLocalMonthKey();
+  const [currY, currM] = currentKey.split('-').map(Number);
+  const options: Array<{ value: string; label: string }> = [];
+  const seen = new Set<string>();
+
+  for (let offset = 1; offset >= -11; offset--) {
+    const d = new Date(currY, currM - 1 + offset, 1);
+    const val = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const label = val === currentKey ? `${formatMonthDisplay(val)} (Current)` : formatMonthDisplay(val);
+    options.push({ value: val, label });
+    seen.add(val);
+  }
+
+  if (selectedMonth && /^\d{4}-\d{2}$/.test(selectedMonth) && !seen.has(selectedMonth)) {
+    options.push({ value: selectedMonth, label: formatMonthDisplay(selectedMonth) });
+    options.sort((a, b) => b.value.localeCompare(a.value));
+  }
+
+  return options;
+};
+
 export const AdminAttendanceView: React.FC = () => {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -75,19 +131,33 @@ export const AdminAttendanceView: React.FC = () => {
   const [purgeNotice, setPurgeNotice] = useState<string | null>(null);
 
   
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getLocalMonthKey());
   const [filterMr, setFilterMr] = useState<string>('ALL');
-  const [filterDateFrom, setFilterDateFrom] = useState<string>('');
-  const [filterDateTo, setFilterDateTo] = useState<string>('');
+  const [filterDateFrom, setFilterDateFrom] = useState<string>(() => getMonthBounds(getLocalMonthKey()).start);
+  const [filterDateTo, setFilterDateTo] = useState<string>(() => getMonthBounds(getLocalMonthKey()).end);
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [filterLateOnly, setFilterLateOnly] = useState<boolean>(false);
   const [filterEarlyOnly, setFilterEarlyOnly] = useState<boolean>(false);
   const [filterMissingPunchOutOnly, setFilterMissingPunchOutOnly] = useState<boolean>(false);
   const [filterSuspiciousOnly, setFilterSuspiciousOnly] = useState<boolean>(false);
+  const attendanceReqIdRef = useRef<number>(0);
+
+  const monthOptions = useMemo(() => generateAttendanceMonthOptions(selectedMonth), [selectedMonth]);
+
+  const handleMonthChange = (nextMonth: string) => {
+    if (!/^\d{4}-\d{2}$/.test(nextMonth)) return;
+    const bounds = getMonthBounds(nextMonth);
+    setSelectedMonth(nextMonth);
+    setFilterDateFrom(bounds.start);
+    setFilterDateTo(bounds.end);
+    setPdfStartDate(bounds.start);
+    setPdfEndDate(bounds.end);
+  };
 
   
   const [isPdfModalOpen, setIsPdfModalOpen] = useState<boolean>(false);
-  const [pdfStartDate, setPdfStartDate] = useState<string>('2026-09-01');
-  const [pdfEndDate, setPdfEndDate] = useState<string>('2026-09-30');
+  const [pdfStartDate, setPdfStartDate] = useState<string>(() => getMonthBounds(getLocalMonthKey()).start);
+  const [pdfEndDate, setPdfEndDate] = useState<string>(() => getMonthBounds(getLocalMonthKey()).end);
   const [pdfSelectedMr, setPdfSelectedMr] = useState<string>('ALL');
 
   const handleGenerateAttendancePdf = () => {
@@ -261,21 +331,25 @@ export const AdminAttendanceView: React.FC = () => {
 
   
   const fetchAttendance = async () => {
+    const reqId = ++attendanceReqIdRef.current;
     setIsLoading(true);
     try {
+      const bounds = getMonthBounds(selectedMonth);
+      const effectiveFrom = filterDateFrom || bounds.start;
+      const effectiveTo = filterDateTo || bounds.end;
+
       const params = new URLSearchParams();
+      if (effectiveFrom.startsWith(selectedMonth) && effectiveTo.startsWith(selectedMonth)) {
+        params.append('month', selectedMonth);
+      }
       if (filterMr !== 'ALL') {
         params.append('user_id', filterMr);
         params.append('mr_id', filterMr);
       }
-      if (filterDateFrom) {
-        params.append('startDate', filterDateFrom);
-        params.append('date_from', filterDateFrom);
-      }
-      if (filterDateTo) {
-        params.append('endDate', filterDateTo);
-        params.append('date_to', filterDateTo);
-      }
+      params.append('startDate', effectiveFrom);
+      params.append('date_from', effectiveFrom);
+      params.append('endDate', effectiveTo);
+      params.append('date_to', effectiveTo);
       if (filterStatus !== 'ALL') params.append('status', filterStatus);
       if (filterLateOnly) params.append('is_late', 'true');
       if (filterEarlyOnly) params.append('is_early', 'true');
@@ -291,20 +365,25 @@ export const AdminAttendanceView: React.FC = () => {
       const res = await resilientFetch(`/attendance?${params.toString()}`, {
         headers: getAuthHeaders(),
       });
+      if (reqId !== attendanceReqIdRef.current) return;
       if (res.ok) {
         const data = await res.json();
+        if (reqId !== attendanceReqIdRef.current) return;
         if (Array.isArray(data)) {
           setRecords(data);
         }
       }
     } catch {} finally {
-      setIsLoading(false);
+      if (reqId === attendanceReqIdRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     fetchAttendance();
   }, [
+    selectedMonth,
     filterMr,
     filterDateFrom,
     filterDateTo,
@@ -393,7 +472,7 @@ export const AdminAttendanceView: React.FC = () => {
   };
 
   
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalIsoDate();
   const totalLogs = records.length;
   const activeOnFieldCount = records.filter(
     (r) => r.check_in_at && !r.check_out_at && r.date === todayStr
@@ -553,6 +632,31 @@ export const AdminAttendanceView: React.FC = () => {
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 12 }}>
+          {/* Shift Log Month Selector (Default: Current Month, No "All") */}
+          <div>
+            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--color-text-secondary)', display: 'block', marginBottom: 4 }}>
+              SHIFT LOG MONTH
+            </label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <select
+                style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1.5px solid #93C5FD', background: '#EFF6FF', color: '#1E3A8A', fontWeight: 700, fontSize: 12.5 }}
+                value={selectedMonth}
+                onChange={(e) => handleMonthChange(e.target.value)}
+              >
+                {monthOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+              <input
+                type="month"
+                value={selectedMonth}
+                onChange={(e) => handleMonthChange(e.target.value)}
+                style={{ width: '100%', padding: '5px 8px', borderRadius: 6, border: '1px solid var(--color-border)', fontSize: 12, boxSizing: 'border-box' }}
+                title="Pick any month & year"
+              />
+            </div>
+          </div>
+
           {/* MR Filter */}
           <div>
             <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--color-text-secondary)', display: 'block', marginBottom: 4 }}>
@@ -678,7 +782,7 @@ export const AdminAttendanceView: React.FC = () => {
           }}
         >
           <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-primary)' }}>
-            Daily Attendance &amp; Shift Register ({records.length} records)
+            Daily Attendance &amp; Shift Register — {formatMonthDisplay(selectedMonth)} ({records.length} records)
           </span>
           <span style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>
             Configured default punch-in: {settings.expected_punch_in_time} (±{settings.allowed_punch_in_window_minutes}m)
@@ -718,7 +822,6 @@ export const AdminAttendanceView: React.FC = () => {
               </thead>
               <tbody>
                 {records.map((rec, idx) => {
-                  const todayStr = new Date().toISOString().split('T')[0];
                   const isMissingPunchOut = rec.check_in_at && !rec.check_out_at && rec.date !== todayStr;
                   const isActiveShift = !!(rec.check_in_at && !rec.check_out_at && rec.date === todayStr);
 
@@ -1096,7 +1199,6 @@ export const AdminAttendanceView: React.FC = () => {
           <div className="mobile-card-view">
             <div className="mobile-record-list">
               {records.map((rec, idx) => {
-                const todayStr = new Date().toISOString().split('T')[0];
                 const isMissingPunchOut = rec.check_in_at && !rec.check_out_at && rec.date !== todayStr;
                 const isActiveShift = !!(rec.check_in_at && !rec.check_out_at && rec.date === todayStr);
                 const inTimeStr = rec.check_in_at

@@ -109,10 +109,51 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
   const gpsCoordsRef = useRef<LocationCoords | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [addressLabel, setAddressLabel] = useState<string>('');
+  const addressLabelRef = useRef<string>('');
+  const geocodedKeyRef = useRef<string>('');
 
   const updateGpsCoords = (coords: LocationCoords | null) => {
     gpsCoordsRef.current = coords;
     setGpsCoords(coords);
+  };
+
+  const resolveAddressInBackground = (
+    coords: LocationCoords,
+    activeSessionId: number,
+    reqId?: number,
+  ) => {
+    if (Platform.OS === 'web') return;
+    const coordKey = `${activeSessionId}:${coords.latitude.toFixed(4)},${coords.longitude.toFixed(4)}`;
+    if (geocodedKeyRef.current === coordKey && addressLabelRef.current) {
+      return;
+    }
+    geocodedKeyRef.current = coordKey;
+    Location.reverseGeocodeAsync({
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+    })
+      .then((results) => {
+        if (!mountedRef.current || !sessionGuardRef.current.isCurrent(activeSessionId)) {
+          return;
+        }
+        if (reqId !== undefined && !gpsGuardRef.current.isCurrent(reqId)) {
+          return;
+        }
+        if (Array.isArray(results) && results.length > 0) {
+          const r = results[0];
+          const parts = [r.name, r.street, r.district || r.subregion, r.city || r.region]
+            .filter((p): p is string => Boolean(p && p.trim()))
+            .filter((val, idx, arr) => arr.indexOf(val) === idx);
+          if (parts.length > 0) {
+            const label = parts.slice(0, 3).join(', ').slice(0, 255);
+            addressLabelRef.current = label;
+            setAddressLabel(label);
+          }
+        }
+      })
+      .catch(() => {
+        // Offline or geocoder unavailable — fall back cleanly to coordinates
+      });
   };
 
   useEffect(() => {
@@ -124,7 +165,10 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
     };
   }, []);
 
-  const fetchLiveGpsAndAddress = async (sessionId = sessionGuardRef.current.next()) => {
+  const fetchLiveGpsAndAddress = async (
+    sessionId = sessionGuardRef.current.next(),
+    options?: { forceFresh?: boolean },
+  ) => {
     // Keep sessionId consistent with the caller when invoked from an active session
     const activeSessionId = sessionId;
     const reqId = gpsGuardRef.current.next();
@@ -133,8 +177,9 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
     }
     try {
       const coords = await LocationService.getCurrentLocation({
-        timeoutMs: 10000,
+        timeoutMs: 8000,
         targetAccuracy: 25,
+        ...(options?.forceFresh ? { maxAgeMs: 0, forceFresh: true } : {}),
       });
       if (
         !mountedRef.current ||
@@ -145,32 +190,8 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
       }
       if (hasValidGpsFix(coords) && coords) {
         updateGpsCoords(coords);
-        if (Platform.OS !== 'web') {
-          try {
-            const results = await Location.reverseGeocodeAsync({
-              latitude: coords.latitude,
-              longitude: coords.longitude,
-            });
-            if (
-              !mountedRef.current ||
-              !sessionGuardRef.current.isCurrent(activeSessionId) ||
-              !gpsGuardRef.current.isCurrent(reqId)
-            ) {
-              return;
-            }
-            if (Array.isArray(results) && results.length > 0) {
-              const r = results[0];
-              const parts = [r.name, r.street, r.district || r.subregion, r.city || r.region]
-                .filter((p): p is string => Boolean(p && p.trim()))
-                .filter((val, idx, arr) => arr.indexOf(val) === idx);
-              if (parts.length > 0) {
-                setAddressLabel(parts.slice(0, 3).join(', ').slice(0, 255));
-              }
-            }
-          } catch {
-            // Offline or geocoder unavailable — fall back cleanly to coordinates
-          }
-        }
+        setGpsLoading(false);
+        resolveAddressInBackground(coords, activeSessionId, reqId);
       }
     } catch {
       // Handled by UI state
@@ -188,7 +209,7 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
   const activeSessionRef = useRef(0);
 
   const refreshGpsForCurrentSession = () => {
-    fetchLiveGpsAndAddress(activeSessionRef.current);
+    fetchLiveGpsAndAddress(activeSessionRef.current, { forceFresh: true });
   };
 
   useEffect(() => {
@@ -198,6 +219,8 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
 
     // Always clear previous session GPS/photo state so stale fixes cannot bleed across opens
     updateGpsCoords(null);
+    addressLabelRef.current = '';
+    geocodedKeyRef.current = '';
     setAddressLabel('');
     setGpsLoading(false);
     setCapturedUri(null);
@@ -219,9 +242,53 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
     setFacing(initialFacing === 'back' ? CameraType.back : CameraType.front);
     setFlash(FlashMode.off);
 
+    let watchActive = true;
+    let unsubscribeWatch: (() => void) | null = null;
+    LocationService.startWatching((watchCoords) => {
+      if (
+        !watchActive ||
+        !mountedRef.current ||
+        !sessionGuardRef.current.isCurrent(newSessionId) ||
+        !hasValidGpsFix(watchCoords)
+      ) {
+        return;
+      }
+      const ageMs = watchCoords.timestamp ? Date.now() - watchCoords.timestamp : 0;
+      if (ageMs >= 30000) return;
+
+      const current = gpsCoordsRef.current;
+      const shouldUpdate =
+        !current ||
+        Boolean(watchCoords.is_mocked) !== Boolean(current.is_mocked) ||
+        (watchCoords.accuracy ?? 999) <= (current.accuracy ?? 999) ||
+        (watchCoords.timestamp ?? 0) > (current.timestamp ?? 0);
+
+      if (shouldUpdate) {
+        updateGpsCoords(watchCoords);
+        setGpsLoading(false);
+        if (!addressLabelRef.current) {
+          resolveAddressInBackground(watchCoords, newSessionId);
+        }
+      }
+    })
+      .then((unsub) => {
+        if (watchActive && mountedRef.current && sessionGuardRef.current.isCurrent(newSessionId)) {
+          unsubscribeWatch = unsub;
+        } else {
+          unsub();
+        }
+      })
+      .catch(() => {});
+
     if (Platform.OS === 'web') {
       fetchLiveGpsAndAddress(newSessionId);
-      return;
+      return () => {
+        watchActive = false;
+        if (unsubscribeWatch) {
+          unsubscribeWatch();
+          unsubscribeWatch = null;
+        }
+      };
     }
 
     const reportDiagnostic = (
@@ -304,6 +371,11 @@ export const InAppCameraModal: React.FC<InAppCameraModalProps> = ({
     fetchLiveGpsAndAddress(newSessionId);
 
     return () => {
+      watchActive = false;
+      if (unsubscribeWatch) {
+        unsubscribeWatch();
+        unsubscribeWatch = null;
+      }
       clearTimeout(getPermTimeout);
     };
   }, [visible, initialFacing]);

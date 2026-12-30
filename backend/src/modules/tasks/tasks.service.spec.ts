@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { TasksController } from './tasks.controller';
 import { TasksService } from './tasks.service';
 import { DatabaseModule } from '../../database/database.module';
 import { DatabaseService } from '../../database/database.service';
@@ -206,5 +207,120 @@ describe('Tasks & 20m Geofence (Node 4 DoD Verification)', () => {
     const restored = mrAfterUnsuspend.find((t) => t.id === 'task-susp-old');
     expect(restored).toBeDefined();
     expect(restored?.status).toBe('ASSIGNED');
+  });
+
+  it('filters getAdminTasks cleanly for status=SUSPENDED and status=COMPLETED across startDate/endDate including normalized dates', async () => {
+    db.tasks.push(
+      {
+        id: 'task-susp-in-range',
+        title: 'Suspended Scheduled In Range',
+        description: '',
+        assigned_mr_id: 'usr-mr-01',
+        date: '15-12-2026',
+        time: '10:00:00',
+        latitude: 28.5245,
+        longitude: 77.2066,
+        geofence_radius_m: 20,
+        priority: 'MEDIUM',
+        status: 'SUSPENDED',
+        suspended_at: '2026-12-16T01:00:00.000Z',
+        created_by: 'usr-mgr-01',
+        created_at: '2026-12-14T08:00:00.000Z',
+      } as any,
+      {
+        id: 'task-susp-out-range',
+        title: 'Suspended Scheduled Out Of Range',
+        description: '',
+        assigned_mr_id: 'usr-mr-01',
+        date: '2026-11-20',
+        time: '10:00:00',
+        latitude: 28.5245,
+        longitude: 77.2066,
+        geofence_radius_m: 20,
+        priority: 'MEDIUM',
+        status: 'SUSPENDED',
+        suspended_at: '2026-12-16T01:00:00.000Z',
+        created_by: 'usr-mgr-01',
+        created_at: '2026-11-19T08:00:00.000Z',
+      } as any,
+      {
+        id: 'task-comp-in-range',
+        title: 'Completed In Range',
+        description: '',
+        assigned_mr_id: 'usr-mr-01',
+        date: '2026-12-18',
+        time: '11:00:00',
+        latitude: 28.5245,
+        longitude: 77.2066,
+        geofence_radius_m: 20,
+        priority: 'MEDIUM',
+        status: 'COMPLETED',
+        completed_at: '2026-12-18T11:30:00.000Z',
+        created_by: 'usr-mgr-01',
+        created_at: '2026-12-17T08:00:00.000Z',
+      } as any,
+    );
+
+    const suspendedInRange = await service.getAdminTasks({
+      status: 'SUSPENDED',
+      startDate: '2026-12-01',
+      endDate: '2026-12-31',
+    });
+    expect(suspendedInRange.map((t) => t.id)).toEqual(['task-susp-in-range']);
+
+    const completedInRange = await service.getAdminTasks({
+      status: 'COMPLETED',
+      startDate: '2026-12-01',
+      endDate: '2026-12-31',
+    });
+    expect(completedInRange.map((t) => t.id)).toEqual(['task-comp-in-range']);
+  });
+
+  it('includes today auto-suspended overdue tasks when includeSuspendedAt is enabled on /tasks', async () => {
+    const now = new Date();
+    const formatLocal = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const todayIso = formatLocal(now);
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayIso = formatLocal(yesterday);
+
+    db.tasks.push({
+      id: 'task-auto-suspended-today',
+      title: 'Overdue Yesterday Auto-Suspended Today',
+      description: '',
+      assigned_mr_id: 'usr-mr-01',
+      date: yesterdayIso,
+      time: '10:00:00',
+      latitude: 28.5245,
+      longitude: 77.2066,
+      geofence_radius_m: 20,
+      priority: 'HIGH',
+      status: 'ASSIGNED',
+      created_by: 'usr-mgr-01',
+      created_at: yesterday.toISOString(),
+    } as any);
+
+    // Without includeSuspendedAt, strict task.date filtering does not include yesterday-dated tasks
+    const strictToday = await service.getAdminTasks({
+      status: 'SUSPENDED',
+      startDate: todayIso,
+      endDate: todayIso,
+    });
+    expect(strictToday.some((t) => t.id === 'task-auto-suspended-today')).toBe(false);
+
+    // With includeSuspendedAt via TasksController, Approval Hub Today filter returns tasks suspended today
+    const controller = new TasksController(service);
+    const approvalToday = await controller.getAdminTasks(
+      undefined,
+      'SUSPENDED',
+      todayIso,
+      todayIso,
+      'true',
+      { id: 'usr-admin-01', role: 'SUPER_ADMIN' },
+    );
+    const matched = approvalToday.find((t) => t.id === 'task-auto-suspended-today');
+    expect(matched).toBeDefined();
+    expect(matched?.status).toBe('SUSPENDED');
   });
 });

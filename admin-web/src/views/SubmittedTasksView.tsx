@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { escapeHtml, sanitizeImageSrc } from '../utils/htmlSanitizer';
 import {
   CheckCircle2,
@@ -27,35 +27,98 @@ import { getApiBaseUrl } from '../utils/apiHelper';
 import { showCenteredNotice } from '../components/CenteredModalNotice';
 import { parseSafeOrders, calculateOrderRevenue, calculateOrderUnits } from '../utils/orderHelper';
 
+const getLocalIsoDate = (offsetDays = 0): string => {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const getCurrentMonthBounds = (): { start: string; end: string } => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = d.getMonth();
+  const lastDay = new Date(y, m + 1, 0).getDate();
+  const mStr = String(m + 1).padStart(2, '0');
+  return {
+    start: `${y}-${mStr}-01`,
+    end: `${y}-${mStr}-${String(lastDay).padStart(2, '0')}`,
+  };
+};
+
+const normalizeTaskIsoDate = (raw?: string): string => {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  const iso = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (iso) return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  return trimmed.slice(0, 10);
+};
+
 export const SubmittedTasksView: React.FC = () => {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [filterMr, setFilterMr] = useState<string>('ALL');
   const [filterOrderOnly, setFilterOrderOnly] = useState<boolean>(false);
-  const [filterDateFrom, setFilterDateFrom] = useState<string>('');
-  const [filterDateTo, setFilterDateTo] = useState<string>('');
+  const [datePreset, setDatePreset] = useState<'TODAY' | 'TOMORROW' | 'YESTERDAY' | 'THIS_MONTH' | 'ALL_TIME' | 'CUSTOM'>('TODAY');
+  const [filterDateFrom, setFilterDateFrom] = useState<string>(() => getLocalIsoDate(0));
+  const [filterDateTo, setFilterDateTo] = useState<string>(() => getLocalIsoDate(0));
+  const fetchReqIdRef = useRef<number>(0);
 
   const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
   const [viewingPhoto, setViewingPhoto] = useState<{ url: string; title: string; mr: string } | null>(null);
 
   const getApiUrl = () => getApiBaseUrl();
 
-  const fetchSubmittedTasks = async () => {
+  const applyDatePreset = (preset: 'TODAY' | 'TOMORROW' | 'YESTERDAY' | 'THIS_MONTH' | 'ALL_TIME') => {
+    setDatePreset(preset);
+    if (preset === 'TODAY') {
+      const d = getLocalIsoDate(0);
+      setFilterDateFrom(d);
+      setFilterDateTo(d);
+    } else if (preset === 'TOMORROW') {
+      const d = getLocalIsoDate(1);
+      setFilterDateFrom(d);
+      setFilterDateTo(d);
+    } else if (preset === 'YESTERDAY') {
+      const d = getLocalIsoDate(-1);
+      setFilterDateFrom(d);
+      setFilterDateTo(d);
+    } else if (preset === 'THIS_MONTH') {
+      const bounds = getCurrentMonthBounds();
+      setFilterDateFrom(bounds.start);
+      setFilterDateTo(bounds.end);
+    } else {
+      setFilterDateFrom('');
+      setFilterDateTo('');
+    }
+  };
+
+  const fetchSubmittedTasks = useCallback(async () => {
+    const reqId = ++fetchReqIdRef.current;
     setIsLoading(true);
     try {
       const baseUrl = getApiUrl().replace(/\/+$/, '');
       const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
       const authHeader = token ? { Authorization: `Bearer ${token}` } : {};
 
-      const res = await fetch(`${baseUrl}/tasks?status=COMPLETED`, {
+      const params = new URLSearchParams({ status: 'COMPLETED' });
+      if (filterDateFrom) params.set('startDate', filterDateFrom);
+      if (filterDateTo) params.set('endDate', filterDateTo);
+
+      const res = await fetch(`${baseUrl}/tasks?${params.toString()}`, {
         headers: { ...authHeader, Accept: 'application/json' },
       });
 
+      if (reqId !== fetchReqIdRef.current) return;
       if (res.ok) {
         const data = await res.json();
+        if (reqId !== fetchReqIdRef.current) return;
         if (Array.isArray(data)) {
-          
           const submittedOnly = data
             .filter((t: any) => t && t.status === 'COMPLETED')
             .map((t: any) => ({
@@ -68,9 +131,11 @@ export const SubmittedTasksView: React.FC = () => {
     } catch (err) {
       console.warn('Error fetching submitted tasks:', err);
     } finally {
-      setIsLoading(false);
+      if (reqId === fetchReqIdRef.current) {
+        setIsLoading(false);
+      }
     }
-  };
+  }, [filterDateFrom, filterDateTo]);
 
   useEffect(() => {
     fetchSubmittedTasks();
@@ -79,7 +144,7 @@ export const SubmittedTasksView: React.FC = () => {
       fetchSubmittedTasks();
     }, 25000);
     return () => clearInterval(interval);
-  }, []);
+  }, [fetchSubmittedTasks]);
 
   
   const mrOptions = useMemo(() => {
@@ -105,9 +170,9 @@ export const SubmittedTasksView: React.FC = () => {
         if (orderArr.length === 0) return false;
       }
       
-      const taskDate = t.date || (t.completed_at ? t.completed_at.substring(0, 10) : '');
-      if (filterDateFrom && taskDate < filterDateFrom) return false;
-      if (filterDateTo && taskDate > filterDateTo) return false;
+      const taskDate = normalizeTaskIsoDate(t.date || (t.completed_at ? t.completed_at.substring(0, 10) : ''));
+      if (filterDateFrom && taskDate && taskDate < filterDateFrom) return false;
+      if (filterDateTo && taskDate && taskDate > filterDateTo) return false;
 
       
       if (searchQuery.trim()) {
@@ -679,9 +744,46 @@ export const SubmittedTasksView: React.FC = () => {
 
       {/* Filter Toolbar */}
       <div style={{ background: '#F8FAFC', padding: '14px 18px', borderRadius: '8px', border: '1px solid #E2E8F0', marginBottom: '20px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
-          <Filter size={14} color="#1A3C6E" />
-          <span style={{ fontSize: '12px', fontWeight: '700', color: '#1E293B' }}>Filter Submitted Records</span>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Filter size={14} color="#1A3C6E" />
+            <span style={{ fontSize: '12px', fontWeight: '700', color: '#1E293B' }}>Filter Submitted Records</span>
+          </div>
+
+          {/* Quick Date Preset Pills */}
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+            {(
+              [
+                { id: 'TODAY', label: 'Today' },
+                { id: 'TOMORROW', label: 'Tomorrow' },
+                { id: 'YESTERDAY', label: 'Yesterday' },
+                { id: 'THIS_MONTH', label: 'This Month' },
+                { id: 'ALL_TIME', label: 'All Time' },
+              ] as const
+            ).map((preset) => {
+              const active = datePreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyDatePreset(preset.id)}
+                  style={{
+                    padding: '4px 11px',
+                    borderRadius: '14px',
+                    border: active ? '1px solid #1A3C6E' : '1px solid #CBD5E1',
+                    background: active ? '#1A3C6E' : '#FFFFFF',
+                    color: active ? '#FFFFFF' : '#475569',
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px', alignItems: 'center' }}>
@@ -717,7 +819,10 @@ export const SubmittedTasksView: React.FC = () => {
             <input
               type="date"
               value={filterDateFrom}
-              onChange={(e) => setFilterDateFrom(e.target.value)}
+              onChange={(e) => {
+                setDatePreset('CUSTOM');
+                setFilterDateFrom(e.target.value);
+              }}
               style={{ width: '100%', padding: '7px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }}
             />
           </div>
@@ -728,7 +833,10 @@ export const SubmittedTasksView: React.FC = () => {
             <input
               type="date"
               value={filterDateTo}
-              onChange={(e) => setFilterDateTo(e.target.value)}
+              onChange={(e) => {
+                setDatePreset('CUSTOM');
+                setFilterDateTo(e.target.value);
+              }}
               style={{ width: '100%', padding: '7px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }}
             />
           </div>

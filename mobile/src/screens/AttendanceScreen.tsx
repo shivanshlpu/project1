@@ -11,9 +11,10 @@ import {
   Modal,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { LocationService } from '../services/locationService';
+import { LocationService, LocationCoords } from '../services/locationService';
 import { CameraService, PhotoResult } from '../services/cameraService';
 import { InAppCameraModal, CapturedGeoPhoto } from '../components/InAppCameraModal';
+import { createRequestGuard } from '../components/inAppCameraUtils';
 import { ApiConfig } from '../services/apiConfig';
 import { formatDateDDMMYYYY } from '../utils/dateFormatter';
 import { LeaveScreen } from './LeaveScreen';
@@ -43,7 +44,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
 
   const [checkInTime, setCheckInTime] = useState<string | null>(null);
   const [checkInGps, setCheckInGps] = useState<string | null>(null);
-  const [selfiePhoto, setSelfiePhoto] = useState<PhotoResult | null>(null);
+  const [selfiePhoto, setSelfiePhoto] = useState<CapturedGeoPhoto | PhotoResult | null>(null);
 
   const [checkOutTime, setCheckOutTime] = useState<string | null>(null);
   const [checkOutGps, setCheckOutGps] = useState<string | null>(null);
@@ -67,9 +68,68 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   };
 
   const todayStr = getIstDateString();
+  const currentMonthStr = todayStr.slice(0, 7);
+  const [selectedShiftMonth, setSelectedShiftMonth] = useState<string>(() => getIstDateString().slice(0, 7));
+  const activeShiftMonthRef = React.useRef<string>(selectedShiftMonth);
+  activeShiftMonthRef.current = selectedShiftMonth;
+  const shiftHistoryGuardRef = React.useRef(createRequestGuard());
+  const liveCoordsRef = React.useRef<LocationCoords | null>(null);
+
+  const shiftMonthStr = (monthYYYYMM: string, delta: number): string => {
+    const m = monthYYYYMM.match(/^(\d{4})-(\d{2})$/);
+    if (!m) return currentMonthStr;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1 + delta, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  };
+
+  const formatMonthLabel = (monthYYYYMM: string): string => {
+    const m = monthYYYYMM.match(/^(\d{4})-(\d{2})$/);
+    if (!m) return monthYYYYMM;
+    const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const idx = Number(m[2]) - 1;
+    return `${names[idx] || m[2]} ${m[1]}`;
+  };
+
+  const recentShiftMonths = React.useMemo(() => {
+    const list: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      list.push(shiftMonthStr(currentMonthStr, -i));
+    }
+    if (!list.includes(selectedShiftMonth)) {
+      list.push(selectedShiftMonth);
+      list.sort((a, b) => b.localeCompare(a));
+    }
+    return list;
+  }, [currentMonthStr, selectedShiftMonth]);
+
   const userId = currentUser?.id || '';
   const ATTENDANCE_KEY = `@ahtri_attendance_${userId}_${todayStr}`;
-  const ATTENDANCE_HISTORY_KEY = `@ahtri_attendance_history_${userId}`;
+  const getMonthHistoryKey = (monthStr: string) => `@ahtri_attendance_history_${userId}_${monthStr}`;
+  const ATTENDANCE_HISTORY_KEY = getMonthHistoryKey(selectedShiftMonth);
+
+  useEffect(() => {
+    if (subTab !== 'punch') return;
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+    LocationService.startWatching((coords) => {
+      if (active && coords) {
+        liveCoordsRef.current = coords;
+      }
+    })
+      .then((unsub) => {
+        if (active) {
+          unsubscribe = unsub;
+        } else {
+          unsub();
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [subTab]);
 
   useEffect(() => {
     let active = true;
@@ -86,21 +146,40 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   }, []);
 
   
-  const loadAttendanceFromServer = React.useCallback(async () => {
-    if (!userId) return;
-    try {
-      const res = await ApiConfig.authorizedFetch(
-        `/attendance/my?userId=${encodeURIComponent(userId)}`,
-        { method: 'GET' },
-        { overrideUserId: userId },
-      );
-      if (res.ok) {
-        setSyncError(null);
-        const list = await res.json();
-        if (Array.isArray(list)) {
-          const userRecords = list.filter((a: any) => !a.user_id || a.user_id === userId);
-          setAttendanceHistory(userRecords);
-          AsyncStorage.setItem(ATTENDANCE_HISTORY_KEY, JSON.stringify(userRecords)).catch(() => {});
+  const loadAttendanceFromServer = React.useCallback(
+    async (targetMonth: string = activeShiftMonthRef.current, providedReqId?: number) => {
+      if (!userId) return;
+      const reqId = providedReqId ?? shiftHistoryGuardRef.current.next();
+      const monthToLoad = targetMonth || currentMonthStr;
+      const monthCacheKey = `@ahtri_attendance_history_${userId}_${monthToLoad}`;
+      try {
+        const res = await ApiConfig.authorizedFetch(
+          `/attendance/my?userId=${encodeURIComponent(userId)}&month=${encodeURIComponent(monthToLoad)}`,
+          { method: 'GET' },
+          { overrideUserId: userId },
+        );
+        if (!shiftHistoryGuardRef.current.isCurrent(reqId) || monthToLoad !== activeShiftMonthRef.current) {
+          return;
+        }
+        if (res.ok) {
+          setSyncError(null);
+          const list = await res.json();
+          if (!shiftHistoryGuardRef.current.isCurrent(reqId) || monthToLoad !== activeShiftMonthRef.current) {
+            return;
+          }
+          if (Array.isArray(list)) {
+            const userRecords = list.filter(
+              (a: any) =>
+                (!a.user_id || a.user_id === userId) &&
+                (!a.date || String(a.date).startsWith(monthToLoad)),
+            );
+            setAttendanceHistory(userRecords);
+            AsyncStorage.setItem(monthCacheKey, JSON.stringify(userRecords)).catch(() => {});
+
+          // Only update today's Daily Punch state when loading the current month
+          if (monthToLoad !== currentMonthStr) {
+            return;
+          }
           const todayRec = userRecords.find((a: any) => a.date === todayStr);
 
           if (todayRec) {
@@ -248,6 +327,9 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
           }
         }
       } else {
+        if (!shiftHistoryGuardRef.current.isCurrent(reqId) || monthToLoad !== activeShiftMonthRef.current) {
+          return;
+        }
         setSyncError(
           res.status === 401 || res.status === 403
             ? 'Session expired or unauthorized. Please log out and log in again.'
@@ -255,9 +337,12 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
         );
       }
     } catch {
+      if (!shiftHistoryGuardRef.current.isCurrent(reqId) || monthToLoad !== activeShiftMonthRef.current) {
+        return;
+      }
       setSyncError('Network slow or server waking up. Tap Retry to sync attendance logs.');
     }
-  }, [userId, todayStr, ATTENDANCE_KEY, ATTENDANCE_HISTORY_KEY]);
+  }, [userId, todayStr, currentMonthStr, ATTENDANCE_KEY]);
 
   useEffect(() => {
     setCheckedIn(false);
@@ -272,21 +357,6 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
     setCapturedLocationLabel('');
     setAttendanceHistory([]);
     setSyncError(null);
-
-    if (userId) {
-      AsyncStorage.getItem(ATTENDANCE_HISTORY_KEY)
-        .then((raw) => {
-          if (raw) {
-            try {
-              const parsed = JSON.parse(raw);
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                setAttendanceHistory(parsed);
-              }
-            } catch {}
-          }
-        })
-        .catch(() => {});
-    }
 
     AsyncStorage.getItem(ATTENDANCE_KEY)
       .then((raw) => {
@@ -317,9 +387,60 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
         }
       })
       .catch(() => {});
+  }, [userId, todayStr, ATTENDANCE_KEY]);
 
-    loadAttendanceFromServer();
-  }, [userId, todayStr, ATTENDANCE_KEY, ATTENDANCE_HISTORY_KEY, loadAttendanceFromServer]);
+  const handleRefreshHistory = React.useCallback(async () => {
+    const reqId = shiftHistoryGuardRef.current.next();
+    setIsRefreshingHistory(true);
+    try {
+      await loadAttendanceFromServer(activeShiftMonthRef.current, reqId);
+    } finally {
+      if (shiftHistoryGuardRef.current.isCurrent(reqId)) {
+        setIsRefreshingHistory(false);
+      }
+    }
+  }, [loadAttendanceFromServer]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const targetMonth = selectedShiftMonth;
+    const reqId = shiftHistoryGuardRef.current.next();
+    let serverResolved = false;
+
+    setAttendanceHistory([]);
+    AsyncStorage.getItem(ATTENDANCE_HISTORY_KEY)
+      .then((raw) => {
+        if (
+          !shiftHistoryGuardRef.current.isCurrent(reqId) ||
+          targetMonth !== activeShiftMonthRef.current ||
+          serverResolved
+        ) {
+          return;
+        }
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              setAttendanceHistory(
+                parsed.filter((a: any) => !a.date || String(a.date).startsWith(targetMonth)),
+              );
+            }
+          } catch {}
+        }
+      })
+      .catch(() => {});
+
+    setIsRefreshingHistory(true);
+    loadAttendanceFromServer(targetMonth, reqId)
+      .then(() => {
+        serverResolved = true;
+      })
+      .finally(() => {
+        if (shiftHistoryGuardRef.current.isCurrent(reqId)) {
+          setIsRefreshingHistory(false);
+        }
+      });
+  }, [userId, selectedShiftMonth, ATTENDANCE_HISTORY_KEY, loadAttendanceFromServer]);
 
   
   const handleTakeSelfie = async () => {
@@ -332,6 +453,32 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   };
 
   
+  const getRecentPhotoGpsCoords = (photo: CapturedGeoPhoto | PhotoResult | null): LocationCoords | null => {
+    const geo = photo as Partial<CapturedGeoPhoto> | null;
+    if (
+      !geo ||
+      typeof geo.latitude !== 'number' ||
+      typeof geo.longitude !== 'number' ||
+      !Number.isFinite(geo.latitude) ||
+      !Number.isFinite(geo.longitude) ||
+      (geo.latitude === 0 && geo.longitude === 0)
+    ) {
+      return null;
+    }
+    if (geo.is_mocked) return null;
+    const capturedMs = geo.captured_at ? Date.parse(geo.captured_at) : Number.NaN;
+    if (!Number.isFinite(capturedMs) || Date.now() - capturedMs >= 30000) {
+      return null;
+    }
+    return {
+      latitude: geo.latitude,
+      longitude: geo.longitude,
+      accuracy: geo.accuracy ?? 25,
+      timestamp: capturedMs,
+      is_mocked: false,
+    };
+  };
+
   const handleCheckIn = async () => {
     if (!selfiePhoto) {
       Alert.alert(
@@ -343,8 +490,9 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
 
     setIsLoading(true);
     try {
-      
-      const coords = await LocationService.getCurrentLocation({ timeoutMs: 12000, targetAccuracy: 25 });
+      const coords =
+        getRecentPhotoGpsCoords(selfiePhoto) ||
+        (await LocationService.getCurrentLocation({ timeoutMs: 8000, targetAccuracy: 25 }));
       if (
         !coords ||
         typeof coords.latitude !== 'number' ||
@@ -490,7 +638,9 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   const handleCheckOut = async () => {
     setIsLoading(true);
     try {
-      const coords = await LocationService.getCurrentLocation({ timeoutMs: 12000, targetAccuracy: 25 });
+      const coords =
+        getRecentPhotoGpsCoords(selfiePhoto) ||
+        (await LocationService.getCurrentLocation({ timeoutMs: 8000, targetAccuracy: 25 }));
       if (
         !coords ||
         typeof coords.latitude !== 'number' ||
@@ -633,6 +783,11 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
   }
 
   if (subTab === 'history') {
+    const displayedHistory = attendanceHistory.filter(
+      (rec: any) => !rec.date || String(rec.date).startsWith(selectedShiftMonth),
+    );
+    const isCurrentMonthSelected = selectedShiftMonth >= currentMonthStr;
+
     return (
       <ScrollView style={[styles.container, { padding: 14 }]}>
         <View style={styles.topSegmentBar}>
@@ -668,11 +823,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
               <Text style={styles.headerSub}>Punch-in/out records, working duration &amp; compliance</Text>
             </View>
             <TouchableOpacity
-              onPress={async () => {
-                setIsRefreshingHistory(true);
-                await loadAttendanceFromServer();
-                setIsRefreshingHistory(false);
-              }}
+              onPress={handleRefreshHistory}
               disabled={isRefreshingHistory}
               style={{ backgroundColor: '#1E293B', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
             >
@@ -683,17 +834,83 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
           </View>
         </View>
 
+        {/* Month Filter Selector (Current Month Default - No All Load Upfront) */}
+        <View style={{ backgroundColor: '#FFFFFF', borderRadius: 10, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <TouchableOpacity
+              onPress={() => setSelectedShiftMonth((m) => shiftMonthStr(m, -1))}
+              style={{ backgroundColor: '#F1F5F9', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#CBD5E1' }}
+              activeOpacity={0.75}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#1E293B' }}>◀ Prev</Text>
+            </TouchableOpacity>
+
+            <View style={{ alignItems: 'center', flex: 1 }}>
+              <Text style={{ fontSize: 14, fontWeight: '800', color: '#0B2545' }}>
+                📅 {formatMonthLabel(selectedShiftMonth)}
+              </Text>
+              <Text style={{ fontSize: 10.5, color: '#64748B', fontWeight: '600' }}>
+                {selectedShiftMonth} • {displayedHistory.length} record{displayedHistory.length === 1 ? '' : 's'}
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              onPress={() => {
+                if (!isCurrentMonthSelected) {
+                  setSelectedShiftMonth((m) => shiftMonthStr(m, 1));
+                }
+              }}
+              disabled={isCurrentMonthSelected}
+              style={{
+                backgroundColor: isCurrentMonthSelected ? '#F8FAFC' : '#F1F5F9',
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                opacity: isCurrentMonthSelected ? 0.45 : 1,
+              }}
+              activeOpacity={0.75}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#1E293B' }}>Next ▶</Text>
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }}>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              {recentShiftMonths.map((monthStr) => {
+                const isSelected = selectedShiftMonth === monthStr;
+                return (
+                  <TouchableOpacity
+                    key={monthStr}
+                    onPress={() => setSelectedShiftMonth(monthStr)}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                      borderRadius: 16,
+                      backgroundColor: isSelected ? '#1A3C6E' : '#F1F5F9',
+                      borderWidth: 1,
+                      borderColor: isSelected ? '#1A3C6E' : '#CBD5E1',
+                    }}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: isSelected ? '#FFFFFF' : '#334155' }}>
+                      {monthStr === currentMonthStr ? `${formatMonthLabel(monthStr)} (Current)` : formatMonthLabel(monthStr)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </ScrollView>
+        </View>
+
         {syncError && (
           <View style={{ marginBottom: 12, padding: 12, borderRadius: 10, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
             <Text style={{ flex: 1, fontSize: 12, fontWeight: '600', color: '#991B1B' }}>
               {syncError}
             </Text>
             <TouchableOpacity
-              onPress={async () => {
-                setIsRefreshingHistory(true);
-                await loadAttendanceFromServer();
-                setIsRefreshingHistory(false);
-              }}
+              onPress={handleRefreshHistory}
               style={{ backgroundColor: '#DC2626', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
             >
               <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Retry</Text>
@@ -701,15 +918,19 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({
           </View>
         )}
 
-        {attendanceHistory.length === 0 ? (
+        {displayedHistory.length === 0 ? (
           <View style={{ backgroundColor: '#FFFFFF', padding: 28, borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0', alignItems: 'center' }}>
-            <Text style={{ fontSize: 15, fontWeight: '800', color: '#0F172A', marginBottom: 6 }}>No Attendance Records Yet</Text>
+            <Text style={{ fontSize: 15, fontWeight: '800', color: '#0F172A', marginBottom: 6 }}>
+              No Attendance Records for {formatMonthLabel(selectedShiftMonth)}
+            </Text>
             <Text style={{ fontSize: 12.5, color: '#475569', textAlign: 'center', lineHeight: 18 }}>
-              When you capture a live photo and tap Punch In on Daily Punch, your shift logs and GPS timestamps will appear here.
+              {selectedShiftMonth === currentMonthStr
+                ? 'When you capture a live photo and tap Punch In on Daily Punch, your shift logs and GPS timestamps will appear here.'
+                : `No punch-in records were logged during ${formatMonthLabel(selectedShiftMonth)}. Use Prev/Next above to view other months.`}
             </Text>
           </View>
         ) : (
-          attendanceHistory.map((rec: any, idx: number) => {
+          displayedHistory.map((rec: any, idx: number) => {
             const isMissingPunchOut = rec.check_in_at && !rec.check_out_at && rec.date !== todayStr;
             const inTimeStr = rec.check_in_at
               ? new Date(rec.check_in_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })

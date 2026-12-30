@@ -187,8 +187,57 @@ export const MarkLocationScreen: React.FC<MarkLocationScreenProps> = ({
         const offlineKey = `@ahtri_offline_marked_locations_${mrId}`;
         const raw = await AsyncStorage.getItem(offlineKey);
         const list = raw ? JSON.parse(raw) : [];
-        list.push({ ...payload, offline_id: `offline-${Date.now()}` });
+        const offlineRecord = { ...payload, offline_id: `offline-${Date.now()}` };
+        list.push(offlineRecord);
         await AsyncStorage.setItem(offlineKey, JSON.stringify(list));
+
+        if (selectedBatch?.id) {
+          setRouteBatches((prev) =>
+            prev.map((b) =>
+              b.id === selectedBatch.id
+                ? {
+                    ...b,
+                    locations_count: (Number(b.locations_count || b.location_ids?.length || 0) + 1),
+                  }
+                : b,
+            ),
+          );
+        }
+
+        const sumKey = `@ahtri_batch_summary_${mrId}`;
+        const sumRaw = await AsyncStorage.getItem(sumKey);
+        if (sumRaw) {
+          const parsedSum = JSON.parse(sumRaw);
+          const targetKey = selectedBatch?.id || 'UNASSIGNED';
+          if (targetKey === 'UNASSIGNED') {
+            parsedSum.unassigned_count = (Number(parsedSum.unassigned_count) || 0) + 1;
+          } else if (Array.isArray(parsedSum.batches)) {
+            parsedSum.batches = parsedSum.batches.map((b: any) =>
+              b.batch_id === targetKey ? { ...b, count: (Number(b.count) || 0) + 1 } : b,
+            );
+          }
+          await AsyncStorage.setItem(sumKey, JSON.stringify(parsedSum));
+        }
+
+        const d = new Date();
+        const todayKey = `@ahtri_today_doctors_${mrId}_${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const todayRaw = await AsyncStorage.getItem(todayKey);
+        const todayList = todayRaw ? JSON.parse(todayRaw) : [];
+        if (Array.isArray(todayList)) {
+          await AsyncStorage.setItem(
+            todayKey,
+            JSON.stringify([
+              {
+                ...offlineRecord,
+                id: offlineRecord.offline_id,
+                clinic: clinicName.trim(),
+                today_status: 'MARKED_TODAY',
+                created_at: new Date().toISOString(),
+              },
+              ...todayList,
+            ]),
+          );
+        }
       } catch {}
     };
 
@@ -246,12 +295,88 @@ export const MarkLocationScreen: React.FC<MarkLocationScreenProps> = ({
       }
 
       if (savedData) {
+        const finalSaved = {
+          ...savedData,
+          batch_id: savedData.batch_id || selectedBatch?.id,
+          batch_code: savedData.batch_code || selectedBatch?.batch_code,
+          batch_name: savedData.batch_name || selectedBatch?.name,
+        };
+
+        // Immediately attach to local routeBatches & assignedDoctors and update cached batch summary counts
+        if (selectedBatch?.id) {
+          setRouteBatches((prev) =>
+            prev.map((b) => {
+              if (b.id !== selectedBatch.id) return b;
+              const prevIds = Array.isArray(b.location_ids) ? b.location_ids : [];
+              const nextIds = finalSaved.id && !prevIds.includes(finalSaved.id) ? [...prevIds, finalSaved.id] : prevIds;
+              return {
+                ...b,
+                location_ids: nextIds,
+                locations_count: nextIds.length || (Number(b.locations_count || 0) + 1),
+              };
+            }),
+          );
+        }
+
+        if (selectedDoctorId) {
+          setAssignedDoctors((prev) =>
+            prev.map((doc) =>
+              doc.id === selectedDoctorId
+                ? {
+                    ...doc,
+                    clinic: clinicName.trim(),
+                    address: finalAddress,
+                    latitude: currentLat,
+                    longitude: currentLng,
+                    batch_id: finalSaved.batch_id,
+                    batch_code: finalSaved.batch_code,
+                    batch_name: finalSaved.batch_name,
+                  }
+                : doc,
+            ),
+          );
+        }
+
+        try {
+          const sumKey = `@ahtri_batch_summary_${mrId}`;
+          const sumRaw = await AsyncStorage.getItem(sumKey);
+          if (sumRaw) {
+            const parsedSum = JSON.parse(sumRaw);
+            const targetKey = finalSaved.batch_id || 'UNASSIGNED';
+            if (targetKey === 'UNASSIGNED') {
+              parsedSum.unassigned_count = (Number(parsedSum.unassigned_count) || 0) + 1;
+            } else if (Array.isArray(parsedSum.batches)) {
+              parsedSum.batches = parsedSum.batches.map((b: any) =>
+                b.batch_id === targetKey ? { ...b, count: (Number(b.count) || 0) + 1 } : b,
+              );
+            }
+            await AsyncStorage.setItem(sumKey, JSON.stringify(parsedSum));
+          }
+
+          const d = new Date();
+          const todayKey = `@ahtri_today_doctors_${mrId}_${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+          const todayRaw = await AsyncStorage.getItem(todayKey);
+          const todayList = todayRaw ? JSON.parse(todayRaw) : [];
+          if (Array.isArray(todayList)) {
+            const nextToday = [
+              {
+                ...finalSaved,
+                clinic: finalSaved.clinic || clinicName.trim(),
+                today_status: 'MARKED_TODAY',
+                created_at: finalSaved.created_at || new Date().toISOString(),
+              },
+              ...todayList.filter((item: any) => item.id !== finalSaved.id),
+            ];
+            await AsyncStorage.setItem(todayKey, JSON.stringify(nextToday));
+          }
+        } catch {}
+
         if (onLocationSaved) {
-          onLocationSaved(savedData);
+          onLocationSaved(finalSaved);
         }
         Alert.alert(
           'Location Geotag Saved',
-          `"${clinicName}" with GPS coordinates (${currentLat.toFixed(4)}, ${currentLng.toFixed(4)}) has been saved to the server.\n\nSynchronized with Saved Locations and Doctor Directory.`,
+          `"${clinicName}" with GPS coordinates (${currentLat.toFixed(4)}, ${currentLng.toFixed(4)})${selectedBatch ? ` attached to [${selectedBatch.batch_code}] ${selectedBatch.name}` : ''} has been saved to the server.\n\nSynchronized with Saved Locations and Doctor Directory.`,
           [
             {
               text: 'OK',

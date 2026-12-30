@@ -122,6 +122,10 @@ export class AttendanceFilterDto {
 
   @IsString()
   @IsOptional()
+  month?: string;
+
+  @IsString()
+  @IsOptional()
   hq_id?: string;
 
   @IsString()

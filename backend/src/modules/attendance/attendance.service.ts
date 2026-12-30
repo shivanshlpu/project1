@@ -359,6 +359,7 @@ export class AttendanceService implements OnModuleInit {
     const userIdFilter = filter.user_id || filter.mr_id;
     const startDateFilter = filter.startDate || filter.date_from;
     const endDateFilter = filter.endDate || filter.date_to;
+    const monthFilter = filter.month?.trim();
     const isLateFilter = filter.is_late === 'true';
     const isEarlyFilter = filter.is_early === 'true';
     const isMissingPunchoutFilter = filter.missing_punchout === 'true' || filter.is_missing_punchout === 'true';
@@ -366,6 +367,7 @@ export class AttendanceService implements OnModuleInit {
 
     return this.db.attendance
       .filter((a) => (userIdFilter && userIdFilter !== 'ALL' ? a.user_id === userIdFilter : true))
+      .filter((a) => (monthFilter && monthFilter !== 'ALL' ? Boolean(a.date?.startsWith(monthFilter)) : true))
       .filter((a) => (startDateFilter ? a.date >= startDateFilter : true))
       .filter((a) => (endDateFilter ? a.date <= endDateFilter : true))
       .filter((a) => (filter.hq_id && filter.hq_id !== 'ALL' ? a.hq_id === filter.hq_id : true))

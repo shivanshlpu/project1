@@ -1,8 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AttendanceService } from './attendance.service';
+import { AttendanceFilterDto } from './dto/attendance.dto';
 import { DatabaseModule } from '../../database/database.module';
 import { DatabaseService } from '../../database/database.service';
-import { ConflictException, BadRequestException } from '@nestjs/common';
+import { ConflictException, BadRequestException, ValidationPipe } from '@nestjs/common';
 
 describe('Attendance (Node 5 DoD Verification)', () => {
   let service: AttendanceService;
@@ -66,5 +67,57 @@ describe('Attendance (Node 5 DoD Verification)', () => {
         longitude: 77.21,
       }),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('filters getAdminAttendance by month (YYYY-MM) alongside startDate/endDate and preserves month in ValidationPipe', async () => {
+    db.attendance = [
+      {
+        id: 'att-nov',
+        user_id: 'usr-mr-01',
+        date: '2026-11-28',
+        check_in_at: '2026-11-28T09:00:00.000Z',
+        check_out_at: '2026-11-28T18:00:00.000Z',
+        check_in_lat: 23.2,
+        check_in_lng: 81.9,
+        status: 'PRESENT',
+      } as any,
+      {
+        id: 'att-dec-05',
+        user_id: 'usr-mr-01',
+        date: '2026-12-05',
+        check_in_at: '2026-12-05T09:00:00.000Z',
+        check_out_at: '2026-12-05T18:00:00.000Z',
+        check_in_lat: 23.2,
+        check_in_lng: 81.9,
+        status: 'PRESENT',
+      } as any,
+      {
+        id: 'att-dec-15',
+        user_id: 'usr-mr-01',
+        date: '2026-12-15',
+        check_in_at: '2026-12-15T09:00:00.000Z',
+        check_out_at: '2026-12-15T18:00:00.000Z',
+        check_in_lat: 23.2,
+        check_in_lng: 81.9,
+        status: 'PRESENT',
+      } as any,
+    ];
+
+    const decOnly = await service.getAdminAttendance({ month: '2026-12' });
+    expect(decOnly.map((r) => r.id)).toEqual(['att-dec-15', 'att-dec-05']);
+
+    const decRange = await service.getAdminAttendance({
+      month: '2026-12',
+      startDate: '2026-12-10',
+      endDate: '2026-12-20',
+    });
+    expect(decRange.map((r) => r.id)).toEqual(['att-dec-15']);
+
+    const pipe = new ValidationPipe({ whitelist: true, transform: true });
+    const dto = await pipe.transform(
+      { month: '2026-12', startDate: '2026-12-01' },
+      { type: 'query', metatype: AttendanceFilterDto },
+    );
+    expect(dto.month).toBe('2026-12');
   });
 });

@@ -101,7 +101,7 @@ export const TaskHistoryScreen: React.FC<TaskHistoryScreenProps> = ({
   const [filteredTasks, setFilteredTasks] = useState<CompletedTask[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [filterMode, setFilterMode] = useState<FilterMode>('today');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
   const [showCustomDateModal, setShowCustomDateModal] = useState(false);
@@ -245,20 +245,31 @@ function normalizeTaskOrders(raw: any) {
     const now = new Date();
     const todayStr = getLocalDateStr(now);
 
+    const getEffectiveDate = (t: CompletedTask): string => {
+      if (t.completed_at) {
+        const d = new Date(t.completed_at);
+        if (!isNaN(d.getTime())) {
+          return getLocalDateStr(d);
+        }
+        return toApiDateYYYYMMDD(t.completed_at.substring(0, 10));
+      }
+      return toApiDateYYYYMMDD(t.date);
+    };
+
     let filtered: CompletedTask[];
 
     switch (filterMode) {
       case 'today':
-        filtered = allCompletedTasks.filter(t => {
-          const taskDate = t.completed_at ? t.completed_at.substring(0, 10) : t.date;
-          return taskDate === todayStr;
+        filtered = allCompletedTasks.filter((t) => {
+          const taskDate = getEffectiveDate(t);
+          return taskDate === todayStr || toApiDateYYYYMMDD(t.date) === todayStr;
         });
         break;
       case 'week': {
         const weekStart = getStartOfWeek(now);
         const weekStartStr = getLocalDateStr(weekStart);
-        filtered = allCompletedTasks.filter(t => {
-          const taskDate = t.completed_at ? t.completed_at.substring(0, 10) : t.date;
+        filtered = allCompletedTasks.filter((t) => {
+          const taskDate = getEffectiveDate(t);
           return taskDate >= weekStartStr && taskDate <= todayStr;
         });
         break;
@@ -266,8 +277,8 @@ function normalizeTaskOrders(raw: any) {
       case 'month': {
         const monthStart = getStartOfMonth(now);
         const monthStartStr = getLocalDateStr(monthStart);
-        filtered = allCompletedTasks.filter(t => {
-          const taskDate = t.completed_at ? t.completed_at.substring(0, 10) : t.date;
+        filtered = allCompletedTasks.filter((t) => {
+          const taskDate = getEffectiveDate(t);
           return taskDate >= monthStartStr && taskDate <= todayStr;
         });
         break;
@@ -275,8 +286,8 @@ function normalizeTaskOrders(raw: any) {
       case 'custom': {
         const startComp = toApiDateYYYYMMDD(customStartDate);
         const endComp = toApiDateYYYYMMDD(customEndDate);
-        filtered = allCompletedTasks.filter(t => {
-          const taskDate = t.completed_at ? t.completed_at.substring(0, 10) : t.date;
+        filtered = allCompletedTasks.filter((t) => {
+          const taskDate = getEffectiveDate(t);
           if (startComp && taskDate < startComp) return false;
           if (endComp && taskDate > endComp) return false;
           return true;
@@ -295,7 +306,13 @@ function normalizeTaskOrders(raw: any) {
     const groups: Record<string, CompletedTask[]> = {};
     filteredTasks.forEach(task => {
       if (!task) return;
-      const dateKey = (task.completed_at ? task.completed_at.substring(0, 10) : task.date) || 'Undated';
+      let dateKey = 'Undated';
+      if (task.completed_at) {
+        const d = new Date(task.completed_at);
+        dateKey = !isNaN(d.getTime()) ? getLocalDateStr(d) : toApiDateYYYYMMDD(task.completed_at.substring(0, 10));
+      } else if (task.date) {
+        dateKey = toApiDateYYYYMMDD(task.date);
+      }
       if (!groups[dateKey]) groups[dateKey] = [];
       groups[dateKey].push(task);
     });
@@ -314,12 +331,14 @@ function normalizeTaskOrders(raw: any) {
       setShowCustomDateModal(true);
     } else {
       setFilterMode(mode);
+      fetchCompletedTasks();
     }
   };
 
   const applyCustomDateFilter = () => {
     setFilterMode('custom');
     setShowCustomDateModal(false);
+    fetchCompletedTasks();
   };
 
   const openTaskDetail = (task: CompletedTask) => {
@@ -350,10 +369,10 @@ function normalizeTaskOrders(raw: any) {
       <View style={styles.filterRow}>
         <View style={styles.filterScroll}>
           {([
-            { mode: 'all' as FilterMode, label: 'All Time' },
             { mode: 'today' as FilterMode, label: 'Today' },
             { mode: 'week' as FilterMode, label: 'This Week' },
             { mode: 'month' as FilterMode, label: 'This Month' },
+            { mode: 'all' as FilterMode, label: 'All Time' },
             { mode: 'custom' as FilterMode, label: 'Custom Dates' },
           ]).map(({ mode, label }) => (
             <TouchableOpacity
@@ -430,6 +449,22 @@ function normalizeTaskOrders(raw: any) {
                 ? 'No tasks completed this month yet.'
                 : 'Complete tasks to see them here.'}
             </Text>
+            {filterMode !== 'all' && allCompletedTasks.length > 0 && (
+              <TouchableOpacity
+                onPress={() => handleFilterPress('all')}
+                style={{
+                  marginTop: 12,
+                  backgroundColor: '#1A3C6E',
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: 8,
+                }}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                  View All Completed ({allCompletedTasks.length})
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         ) : (
           groupedTasks.map(([dateKey, tasks]) => (

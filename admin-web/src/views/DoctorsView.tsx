@@ -30,6 +30,27 @@ interface DoctorsViewProps {
   lang?: Language;
 }
 
+const getLocalIsoDate = (offsetDays = 0): string => {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const getCurrentMonthBounds = (): { start: string; end: string } => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = d.getMonth();
+  const lastDay = new Date(y, m + 1, 0).getDate();
+  const mStr = String(m + 1).padStart(2, '0');
+  return {
+    start: `${y}-${mStr}-01`,
+    end: `${y}-${mStr}-${String(lastDay).padStart(2, '0')}`,
+  };
+};
+
 export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
   const t = translations[lang];
 
@@ -44,39 +65,78 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
   const [selectedDoctorForLocation, setSelectedDoctorForLocation] = useState<DoctorItem | null>(null);
   const [doctorVisitsList, setDoctorVisitsList] = useState<any[]>([]);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [doctorHistoryFilter, setDoctorHistoryFilter] = useState<'TODAY' | 'THIS_MONTH' | 'ALL' | 'CUSTOM'>('TODAY');
+  const [doctorHistoryCustomFrom, setDoctorHistoryCustomFrom] = useState<string>(() => getLocalIsoDate(0));
+  const [doctorHistoryCustomTo, setDoctorHistoryCustomTo] = useState<string>(() => getLocalIsoDate(0));
+  const [doctorActivityFilter, setDoctorActivityFilter] = useState<'TODAY' | 'ALL'>('TODAY');
+  const [todayCompletedTasks, setTodayCompletedTasks] = useState<any[]>([]);
+  const historyReqIdRef = useRef<number>(0);
 
-  const handleOpenDoctorHistory = async (doc: DoctorItem) => {
-    setSelectedDoctorForHistory(doc);
+  const taskMatchesDoctor = (t: any, doc: DoctorItem): boolean => {
+    if (t.location_id && doc.id && t.location_id === doc.id) return true;
+    const docNameLower = (doc.name || '').toLowerCase().trim();
+    const docClinicLower = (doc.clinic || '').toLowerCase().trim();
+    const loc = (t.location_name || '').toLowerCase();
+    const title = (t.title || '').toLowerCase();
+    return Boolean(
+      (docNameLower && (loc.includes(docNameLower) || title.includes(docNameLower))) ||
+      (docClinicLower && (loc.includes(docClinicLower) || title.includes(docClinicLower))),
+    );
+  };
+
+  const fetchDoctorVisitHistory = async (
+    doc: DoctorItem,
+    mode: 'TODAY' | 'THIS_MONTH' | 'ALL' | 'CUSTOM',
+    customFrom = doctorHistoryCustomFrom,
+    customTo = doctorHistoryCustomTo,
+  ) => {
+    const reqId = ++historyReqIdRef.current;
     setIsLoadingHistory(true);
     try {
       const apiUrl = getApiBaseUrl();
       const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
-      const res = await fetch(`${apiUrl}/tasks?status=COMPLETED`, {
+      const params = new URLSearchParams({ status: 'COMPLETED' });
+      if (mode === 'TODAY') {
+        const today = getLocalIsoDate(0);
+        params.set('startDate', today);
+        params.set('endDate', today);
+      } else if (mode === 'THIS_MONTH') {
+        const bounds = getCurrentMonthBounds();
+        params.set('startDate', bounds.start);
+        params.set('endDate', bounds.end);
+      } else if (mode === 'CUSTOM') {
+        if (customFrom) params.set('startDate', customFrom);
+        if (customTo) params.set('endDate', customTo);
+      }
+
+      const res = await fetch(`${apiUrl}/tasks?${params.toString()}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
+      if (reqId !== historyReqIdRef.current) return;
       if (res.ok) {
         const allTasks = await res.json();
-        const docNameLower = doc.name.toLowerCase();
-        const docClinicLower = (doc.clinic || '').toLowerCase();
+        if (reqId !== historyReqIdRef.current) return;
         const matched = Array.isArray(allTasks)
-          ? allTasks.filter((t: any) => {
-              const loc = (t.location_name || '').toLowerCase();
-              const title = (t.title || '').toLowerCase();
-              return (
-                (docNameLower && (loc.includes(docNameLower) || title.includes(docNameLower))) ||
-                (docClinicLower && loc.includes(docClinicLower))
-              );
-            })
+          ? allTasks.filter((t: any) => taskMatchesDoctor(t, doc))
           : [];
         setDoctorVisitsList(matched);
       } else {
         setDoctorVisitsList([]);
       }
     } catch {
-      setDoctorVisitsList([]);
+      if (reqId === historyReqIdRef.current) setDoctorVisitsList([]);
     } finally {
-      setIsLoadingHistory(false);
+      if (reqId === historyReqIdRef.current) setIsLoadingHistory(false);
     }
+  };
+
+  const handleOpenDoctorHistory = async (doc: DoctorItem) => {
+    const today = getLocalIsoDate(0);
+    setSelectedDoctorForHistory(doc);
+    setDoctorHistoryFilter('TODAY');
+    setDoctorHistoryCustomFrom(today);
+    setDoctorHistoryCustomTo(today);
+    await fetchDoctorVisitHistory(doc, 'TODAY', today, today);
   };
 
   
@@ -116,9 +176,29 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
     }
   };
 
+  const fetchTodayActivity = async () => {
+    try {
+      const apiUrl = getApiBaseUrl();
+      const token = localStorage.getItem('ahtri_auth_token') || localStorage.getItem('token');
+      const today = getLocalIsoDate(0);
+      const res = await fetch(`${apiUrl}/tasks?status=COMPLETED&startDate=${today}&endDate=${today}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setTodayCompletedTasks(data);
+        }
+      }
+    } catch {
+      // Non-blocking fallback
+    }
+  };
+
   useEffect(() => {
     fetchDoctors();
     fetchMRs();
+    fetchTodayActivity();
   }, []);
 
   
@@ -156,6 +236,14 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
   const [newDocLng, setNewDocLng] = useState<number>(81.3586);
 
   
+  const todayStr = getLocalIsoDate(0);
+  const isDoctorActiveToday = (doc: DoctorItem): boolean => {
+    if ((doc as any).created_at && String((doc as any).created_at).startsWith(todayStr)) return true;
+    return todayCompletedTasks.some((t) => taskMatchesDoctor(t, doc));
+  };
+
+  const todayActiveDoctorsCount = doctors.filter((d) => isDoctorActiveToday(d)).length;
+
   const filteredDoctors = doctors.filter((d) => {
     const matchesClass = selectedClass === 'ALL' ? true : d.class === selectedClass;
     const matchesSearch =
@@ -163,7 +251,8 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
       d.clinic.toLowerCase().includes(searchQuery.toLowerCase()) ||
       d.specialization.toLowerCase().includes(searchQuery.toLowerCase()) ||
       d.area_name.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesClass && matchesSearch;
+    const matchesActivity = doctorActivityFilter === 'ALL' ? true : isDoctorActiveToday(d);
+    return matchesClass && matchesSearch && matchesActivity;
   });
 
   
@@ -205,7 +294,7 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
   
   useEffect(() => {
     renderDoctorMarkers();
-  }, [doctors, selectedClass, searchQuery]);
+  }, [doctors, selectedClass, searchQuery, doctorActivityFilter, todayCompletedTasks]);
 
   const renderDoctorMarkers = () => {
     if (!markersLayerRef.current || !mapInstanceRef.current) return;
@@ -322,7 +411,7 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
     }
 
     const assignedMatch = mrMembers.find((m) => m.id === newDocAssignedMr);
-    const created: DoctorItem = {
+    const created: DoctorItem & { created_at?: string } = {
       id: `doc-${Date.now().toString().slice(-4)}`,
       name: newDocName,
       qualification: newDocQual,
@@ -337,6 +426,7 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
       visit_count: 0,
       assigned_mr_id: newDocAssignedMr,
       assigned_mr_name: assignedMatch ? assignedMatch.name : (mrMembers[0]?.name || 'Assigned Representative'),
+      created_at: new Date().toISOString(),
     };
 
     setDoctors([created, ...doctors]);
@@ -516,7 +606,43 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
             />
           </div>
 
-
+          {/* Activity Filter Pills (Default: Today) */}
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '3px' }}>
+            <button
+              type="button"
+              onClick={() => setDoctorActivityFilter('TODAY')}
+              style={{
+                padding: '5px 11px',
+                borderRadius: '6px',
+                border: 'none',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: doctorActivityFilter === 'TODAY' ? '#0F8B5A' : 'transparent',
+                color: doctorActivityFilter === 'TODAY' ? '#FFFFFF' : '#475569',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Today&apos;s Activity ({todayActiveDoctorsCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setDoctorActivityFilter('ALL')}
+              style={{
+                padding: '5px 11px',
+                borderRadius: '6px',
+                border: 'none',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: doctorActivityFilter === 'ALL' ? '#1A3C6E' : 'transparent',
+                color: doctorActivityFilter === 'ALL' ? '#FFFFFF' : '#475569',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              All Doctors ({doctors.length})
+            </button>
+          </div>
         </div>
 
         <div style={{ height: '300px', width: '100%', position: 'relative' }}>
@@ -631,7 +757,20 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
               {filteredDoctors.length === 0 && (
                 <tr>
                   <td colSpan={9} style={{ textAlign: 'center', padding: '36px 16px', color: '#64748B', fontSize: '13px' }}>
-                    No doctors plotted. Click "{t.addDoctor}" to add verified field clinics.
+                    {doctorActivityFilter === 'TODAY' && doctors.length > 0 ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+                        <span>No doctors visited or added for Today ({formatDateDDMMYYYY(todayStr)}).</span>
+                        <button
+                          type="button"
+                          className="btn-enterprise primary sm"
+                          onClick={() => setDoctorActivityFilter('ALL')}
+                        >
+                          Show All {doctors.length} Doctors
+                        </button>
+                      </div>
+                    ) : (
+                      `No doctors plotted. Click "${t.addDoctor}" to add verified field clinics.`
+                    )}
                   </td>
                 </tr>
               )}
@@ -643,7 +782,20 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
         <div className="mobile-card-view">
           {filteredDoctors.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '28px 16px', color: '#64748B', fontSize: '13px' }}>
-              No doctors plotted. Click "{t.addDoctor}" to add verified field clinics.
+              {doctorActivityFilter === 'TODAY' && doctors.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+                  <span>No doctors visited or added for Today ({formatDateDDMMYYYY(todayStr)}).</span>
+                  <button
+                    type="button"
+                    className="btn-enterprise primary sm"
+                    onClick={() => setDoctorActivityFilter('ALL')}
+                  >
+                    Show All {doctors.length} Doctors
+                  </button>
+                </div>
+              ) : (
+                `No doctors plotted. Click "${t.addDoctor}" to add verified field clinics.`
+              )}
             </div>
           ) : (
             <div className="mobile-record-list">
@@ -933,6 +1085,78 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
               </button>
             </div>
 
+            {/* History Date Filter Pills (Default: Today) */}
+            <div style={{ marginBottom: '12px', padding: '8px 10px', background: '#F8FAFC', borderRadius: '8px', border: '1px solid #E2E8F0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>Visit Date Scope:</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {(
+                    [
+                      { id: 'TODAY', label: 'Today' },
+                      { id: 'THIS_MONTH', label: 'This Month' },
+                      { id: 'ALL', label: 'All Time' },
+                      { id: 'CUSTOM', label: 'Custom' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = doctorHistoryFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setDoctorHistoryFilter(opt.id);
+                          fetchDoctorVisitHistory(selectedDoctorForHistory, opt.id);
+                        }}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: '14px',
+                          border: active ? '1px solid #1A3C6E' : '1px solid #CBD5E1',
+                          background: active ? '#1A3C6E' : '#FFFFFF',
+                          color: active ? '#FFFFFF' : '#475569',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {doctorHistoryFilter === 'CUSTOM' && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', paddingTop: '4px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748B' }}>From:</span>
+                    <input
+                      type="date"
+                      value={doctorHistoryCustomFrom}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDoctorHistoryCustomFrom(val);
+                        fetchDoctorVisitHistory(selectedDoctorForHistory, 'CUSTOM', val, doctorHistoryCustomTo);
+                      }}
+                      style={{ width: '100%', padding: '5px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '11.5px' }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748B' }}>To:</span>
+                    <input
+                      type="date"
+                      value={doctorHistoryCustomTo}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDoctorHistoryCustomTo(val);
+                        fetchDoctorVisitHistory(selectedDoctorForHistory, 'CUSTOM', doctorHistoryCustomFrom, val);
+                      }}
+                      style={{ width: '100%', padding: '5px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '11.5px' }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '350px', overflowY: 'auto' }}>
               {isLoadingHistory ? (
                 <div style={{ textAlign: 'center', padding: '24px 16px', color: '#64748B', fontSize: '13px' }}>
@@ -940,7 +1164,9 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ lang = 'en' }) => {
                 </div>
               ) : doctorVisitsList.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '24px 16px', color: '#64748B', fontSize: '13px' }}>
-                  No field visits recorded for this healthcare provider yet.
+                  {doctorHistoryFilter === 'TODAY'
+                    ? 'No field visits recorded for this healthcare provider today. Switch to "This Month" or "All Time" above to inspect earlier calls.'
+                    : 'No field visits recorded for this healthcare provider in the selected period.'}
                 </div>
               ) : (
                 doctorVisitsList.map((visit: any, idx: number) => {

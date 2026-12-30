@@ -109,6 +109,28 @@ const getCurrentMonthKey = (): string => {
   return `${y}-${m}`;
 };
 
+const getMonthDateRange = (monthKey: string): { startDate: string; endDate: string } | null => {
+  const m = monthKey.match(/^(\d{4})-(\d{2})$/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const lastDay = new Date(year, month, 0).getDate();
+  return {
+    startDate: `${m[1]}-${m[2]}-01`,
+    endDate: `${m[1]}-${m[2]}-${String(lastDay).padStart(2, '0')}`,
+  };
+};
+
+const normalizeTpDateKey = (dateStr?: string): string => {
+  if (!dateStr) return '';
+  const trimmed = dateStr.trim();
+  const iso = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (iso) return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  return trimmed.slice(0, 10);
+};
+
 const generateMonthOptions = () => {
   const options: Array<{ value: string; label: string; isCurrent: boolean }> = [];
   const currentKey = getCurrentMonthKey();
@@ -160,6 +182,8 @@ interface MonthlyTpViewProps {
 export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatches }) => {
   // Navigation Sub-Tabs: Schedules and Change Requests
   const [activeSubTab, setActiveSubTab] = useState<'schedules' | 'change_requests'>('schedules');
+  const [scheduleViewTab, setScheduleViewTab] = useState<'UNAPPROVED' | 'APPROVED'>('UNAPPROVED');
+  const [selectedApprovedDate, setSelectedApprovedDate] = useState<string>('');
 
   const [routeChangeRequests, setRouteChangeRequests] = useState<RouteChangeRequestAdminItem[]>([]);
   const [isLoadingChangeRequests, setIsLoadingChangeRequests] = useState<boolean>(false);
@@ -259,10 +283,9 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
   useEffect(() => {
     const fetchMetadata = async () => {
       try {
-        const [usersRes, hqsRes, tasksRes] = await Promise.all([
+        const [usersRes, hqsRes] = await Promise.all([
           resilientFetch('/users'),
           resilientFetch('/inventory/hqs'),
-          resilientFetch('/tasks'),
         ]);
         if (usersRes.ok) {
           const uData = await usersRes.json();
@@ -276,18 +299,35 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
             setHqs(hData);
           }
         }
-        if (tasksRes.ok) {
-          const tData = await tasksRes.json();
-          if (Array.isArray(tData)) {
-            setAllTasks(tData);
-          }
-        }
       } catch {}
     };
     fetchMetadata();
     fetchRouteBatches();
     fetchPendingSummary();
   }, [apiUrl]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchMonthScopedTasks = async () => {
+      try {
+        const range = getMonthDateRange(selectedMonth);
+        const taskUrl = range
+          ? `/tasks?startDate=${range.startDate}&endDate=${range.endDate}`
+          : '/tasks';
+        const tasksRes = await resilientFetch(taskUrl);
+        if (!cancelled && tasksRes.ok) {
+          const tData = await tasksRes.json();
+          if (!cancelled && Array.isArray(tData)) {
+            setAllTasks(tData);
+          }
+        }
+      } catch {}
+    };
+    fetchMonthScopedTasks();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiUrl, selectedMonth]);
 
   const fetchPendingSummary = async () => {
     try {
@@ -505,7 +545,6 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
       if (selectedMr !== 'ALL') query += `&mr_id=${selectedMr}`;
       if (selectedHq !== 'ALL') query += `&hq_id=${selectedHq}`;
       if (selectedWorkType !== 'ALL') query += `&work_type=${encodeURIComponent(selectedWorkType)}`;
-      if (selectedStatus !== 'ALL') query += `&status=${selectedStatus}`;
 
       let res = await resilientFetch(`/tour-plans/admin${query}`);
       if (!res.ok) {
@@ -580,7 +619,6 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
       if (selectedMr !== 'ALL') query += `&mr_id=${selectedMr}`;
       if (selectedHq !== 'ALL') query += `&hq_id=${selectedHq}`;
       if (selectedWorkType !== 'ALL') query += `&work_type=${encodeURIComponent(selectedWorkType)}`;
-      if (selectedStatus !== 'ALL') query += `&status=${selectedStatus}`;
 
       let res = await resilientFetch(`/tour-plans/admin${query}`);
       if (!res.ok) {
@@ -647,7 +685,16 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
       fetchMonthlyPlans();
       setCurrentPage(1);
     }
-  }, [selectedMr, selectedMonth, selectedHq, selectedWorkType, selectedStatus, activeSubTab]);
+  }, [selectedMr, selectedMonth, selectedHq, selectedWorkType, activeSubTab]);
+
+  useEffect(() => {
+    setSelectedApprovedDate('');
+    setCurrentPage(1);
+  }, [selectedMonth]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [scheduleViewTab, selectedApprovedDate, selectedStatus]);
 
   // Real-time live synchronization: update silently on notifications, price changes, or system updates without reloads
   useEffect(() => {
@@ -678,10 +725,9 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
   }, [selectedMonth, selectedMr, selectedHq, selectedWorkType, selectedStatus]);
 
   
-  const filteredPlans = useMemo(() => {
+  const baseMatchedPlans = useMemo(() => {
     return plans.filter((p) => {
       if (selectedWorkType !== 'ALL' && p.work_type !== selectedWorkType) return false;
-      if (selectedStatus !== 'ALL' && p.status !== selectedStatus) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const match =
@@ -697,25 +743,71 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
       }
       return true;
     });
-  }, [plans, selectedWorkType, selectedStatus, searchQuery]);
+  }, [plans, selectedWorkType, searchQuery]);
 
-  
+  const unapprovedBasePlans = useMemo(() => {
+    return baseMatchedPlans.filter((p) => (p.reimbursement_status || p.status) !== 'APPROVED');
+  }, [baseMatchedPlans]);
+
+  const approvedBasePlans = useMemo(() => {
+    return baseMatchedPlans.filter((p) => (p.reimbursement_status || p.status) === 'APPROVED');
+  }, [baseMatchedPlans]);
+
+  const approvedDateSequence = useMemo(() => {
+    const counts = new Map<string, number>();
+    approvedBasePlans.forEach((p) => {
+      const key = normalizeTpDateKey(p.date);
+      if (!key) return;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([dateKey, count]) => ({
+        dateKey,
+        displayDate: formatDateDDMMYYYY(dateKey),
+        count,
+      }));
+  }, [approvedBasePlans]);
+
+  const filteredPlans = useMemo(() => {
+    if (scheduleViewTab === 'APPROVED') {
+      const dateFiltered = selectedApprovedDate
+        ? approvedBasePlans.filter((p) => normalizeTpDateKey(p.date) === selectedApprovedDate)
+        : approvedBasePlans;
+      return [...dateFiltered].sort((a, b) =>
+        normalizeTpDateKey(a.date).localeCompare(normalizeTpDateKey(b.date)),
+      );
+    }
+
+    return unapprovedBasePlans.filter((p) => {
+      const effectiveStatus = p.reimbursement_status || p.status;
+      if (selectedStatus === 'SUBMITTED') {
+        return effectiveStatus === 'PENDING' || p.status === 'SUBMITTED';
+      }
+      if (selectedStatus === 'REJECTED') {
+        return effectiveStatus === 'REJECTED';
+      }
+      return true;
+    });
+  }, [scheduleViewTab, approvedBasePlans, unapprovedBasePlans, selectedApprovedDate, selectedStatus]);
+
   const totalPages = Math.ceil(filteredPlans.length / itemsPerPage) || 1;
   const paginatedPlans = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
     return filteredPlans.slice(start, start + itemsPerPage);
   }, [filteredPlans, currentPage, itemsPerPage]);
 
-  
   const kpiStats = useMemo(() => {
     const totalVisits = filteredPlans.length;
-    const pendingCount = filteredPlans.filter((p) => (p.reimbursement_status || p.status) === 'PENDING' || p.status === 'SUBMITTED').length;
-    const approvedCount = filteredPlans.filter((p) => (p.reimbursement_status || p.status) === 'APPROVED').length;
+    const pendingCount = unapprovedBasePlans.filter(
+      (p) => (p.reimbursement_status || p.status) === 'PENDING' || p.status === 'SUBMITTED',
+    ).length;
+    const approvedCount = approvedBasePlans.length;
     const distinctMrs = new Set(filteredPlans.map((p) => p.mr_name)).size;
     const totalDistance = filteredPlans.reduce((acc, p) => acc + (p.distance_km || 0), 0);
     const totalReimbursement = filteredPlans.reduce((acc, p) => acc + (resolveItemBatchRateAndAmount(p).effectiveAmount || 0), 0);
     return { totalVisits, pendingCount, approvedCount, distinctMrs, totalDistance, totalReimbursement };
-  }, [filteredPlans, routeBatches]);
+  }, [filteredPlans, unapprovedBasePlans, approvedBasePlans, routeBatches]);
 
   const totalCrossMonthPending = useMemo(() => {
     return Object.values(pendingPlansByMonth).reduce((acc, curr) => acc + curr.count, 0);
@@ -1443,6 +1535,97 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
       {/* SUB-VIEW 1: MONTHLY TP SCHEDULES & REIMBURSEMENTS */}
       {activeSubTab === 'schedules' && (
         <>
+          {/* Primary Schedules Tab Strip: Unapproved (Default) vs Approved */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+              background: '#FFFFFF',
+              border: '1px solid #E2E8F0',
+              borderRadius: 10,
+              padding: '10px 14px',
+              marginBottom: 16,
+              boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setScheduleViewTab('UNAPPROVED')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '8px 16px',
+                  borderRadius: 8,
+                  border: scheduleViewTab === 'UNAPPROVED' ? '2px solid #D97706' : '1px solid #CBD5E1',
+                  background: scheduleViewTab === 'UNAPPROVED' ? '#FEF3C7' : '#F8FAFC',
+                  color: scheduleViewTab === 'UNAPPROVED' ? '#92400E' : '#475569',
+                  fontSize: 13,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                <Clock size={15} />
+                <span>Unapproved</span>
+                <span
+                  style={{
+                    background: scheduleViewTab === 'UNAPPROVED' ? '#D97706' : '#E2E8F0',
+                    color: scheduleViewTab === 'UNAPPROVED' ? '#FFFFFF' : '#334155',
+                    padding: '1px 8px',
+                    borderRadius: 999,
+                    fontSize: 11,
+                    fontWeight: 800,
+                  }}
+                >
+                  {unapprovedBasePlans.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScheduleViewTab('APPROVED')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '8px 16px',
+                  borderRadius: 8,
+                  border: scheduleViewTab === 'APPROVED' ? '2px solid #0F8B5A' : '1px solid #CBD5E1',
+                  background: scheduleViewTab === 'APPROVED' ? '#DCFCE7' : '#F8FAFC',
+                  color: scheduleViewTab === 'APPROVED' ? '#166534' : '#475569',
+                  fontSize: 13,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                <CheckCircle size={15} />
+                <span>Approved</span>
+                <span
+                  style={{
+                    background: scheduleViewTab === 'APPROVED' ? '#0F8B5A' : '#E2E8F0',
+                    color: scheduleViewTab === 'APPROVED' ? '#FFFFFF' : '#334155',
+                    padding: '1px 8px',
+                    borderRadius: 999,
+                    fontSize: 11,
+                    fontWeight: 800,
+                  }}
+                >
+                  {approvedBasePlans.length}
+                </span>
+              </button>
+            </div>
+
+            <span style={{ fontSize: 12, color: '#64748B', fontWeight: 600 }}>
+              {scheduleViewTab === 'UNAPPROVED'
+                ? 'Showing pending & unapproved Tour Plans awaiting review'
+                : 'Showing approved Tour Plans in chronological date sequence'}
+            </span>
+          </div>
+
           {/* KPI Metric Summary Cards */}
           <div
             style={{
@@ -1598,19 +1781,42 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
                 </select>
               </div>
 
-              <div>
-                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>APPROVAL STATUS</label>
-                <select
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12.5, fontWeight: 600, background: '#FFFFFF' }}
-                  value={selectedStatus}
-                  onChange={(e) => setSelectedStatus(e.target.value)}
-                >
-                  <option value="ALL">All Statuses</option>
-                  <option value="SUBMITTED">Pending Review</option>
-                  <option value="APPROVED">Approved</option>
-                  <option value="REJECTED">Rejected</option>
-                </select>
-              </div>
+              {scheduleViewTab === 'UNAPPROVED' ? (
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>UNAPPROVED FILTER</label>
+                  <select
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12.5, fontWeight: 600, background: '#FFFFFF' }}
+                    value={selectedStatus === 'APPROVED' ? 'ALL' : selectedStatus}
+                    onChange={(e) => setSelectedStatus(e.target.value)}
+                  >
+                    <option value="ALL">All Unapproved (Pending & Rejected)</option>
+                    <option value="SUBMITTED">Pending Review Only</option>
+                    <option value="REJECTED">Rejected Only</option>
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>APPROVED DATE FILTER</label>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input
+                      type="date"
+                      style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12.5, fontWeight: 600, background: '#FFFFFF' }}
+                      value={selectedApprovedDate}
+                      onChange={(e) => setSelectedApprovedDate(e.target.value)}
+                    />
+                    {selectedApprovedDate && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedApprovedDate('')}
+                        className="btn-enterprise secondary sm"
+                        style={{ whiteSpace: 'nowrap' }}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>KEYWORD SEARCH</label>
@@ -1626,7 +1832,7 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
                 </div>
               </div>
             </div>
-            {(selectedMr !== 'ALL' || selectedHq !== 'ALL' || selectedStatus !== 'ALL' || searchQuery.trim() !== '') && (
+            {(selectedMr !== 'ALL' || selectedHq !== 'ALL' || selectedStatus !== 'ALL' || selectedApprovedDate !== '' || searchQuery.trim() !== '') && (
               <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                 <span style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>Filters active ({filteredPlans.length} matching entries)</span>
                 <button
@@ -1636,6 +1842,7 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
                     setSelectedMr('ALL');
                     setSelectedHq('ALL');
                     setSelectedStatus('ALL');
+                    setSelectedApprovedDate('');
                     setSearchQuery('');
                   }}
                 >
@@ -1644,6 +1851,136 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
               </div>
             )}
           </div>
+
+          {/* Date Sequence Breakdown & Date Filter (Approved Tab) */}
+          {scheduleViewTab === 'APPROVED' && (
+            <div
+              style={{
+                background: '#F0FDF4',
+                border: '1px solid #BBF7D0',
+                borderRadius: 8,
+                padding: '12px 16px',
+                marginBottom: 16,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: approvedDateSequence.length > 0 ? 10 : 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <Calendar size={15} color="#0F8B5A" />
+                  <span style={{ fontSize: 12.5, fontWeight: 800, color: '#166534' }}>
+                    Date Sequence Breakdown ({approvedDateSequence.length} date{approvedDateSequence.length === 1 ? '' : 's'} • {approvedBasePlans.length} approved TP{approvedBasePlans.length === 1 ? '' : 's'})
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    type="date"
+                    value={selectedApprovedDate}
+                    onChange={(e) => setSelectedApprovedDate(e.target.value)}
+                    style={{
+                      padding: '5px 8px',
+                      borderRadius: 6,
+                      border: '1px solid #86EFAC',
+                      background: '#FFFFFF',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: '#0F172A',
+                    }}
+                  />
+                  {selectedApprovedDate && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedApprovedDate('')}
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: 6,
+                        border: '1px solid #86EFAC',
+                        background: '#FFFFFF',
+                        color: '#166534',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Clear Date
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {approvedDateSequence.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedApprovedDate('')}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      border: !selectedApprovedDate ? '1.5px solid #0F8B5A' : '1px solid #CBD5E1',
+                      background: !selectedApprovedDate ? '#0F8B5A' : '#FFFFFF',
+                      color: !selectedApprovedDate ? '#FFFFFF' : '#334155',
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span>All Dates</span>
+                    <span
+                      style={{
+                        background: !selectedApprovedDate ? 'rgba(255,255,255,0.22)' : '#E2E8F0',
+                        color: !selectedApprovedDate ? '#FFFFFF' : '#334155',
+                        padding: '0 6px',
+                        borderRadius: 999,
+                        fontSize: 10.5,
+                      }}
+                    >
+                      {approvedBasePlans.length}
+                    </span>
+                  </button>
+
+                  {approvedDateSequence.map((item) => {
+                    const active = selectedApprovedDate === item.dateKey;
+                    return (
+                      <button
+                        key={item.dateKey}
+                        type="button"
+                        onClick={() => setSelectedApprovedDate(active ? '' : item.dateKey)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '4px 10px',
+                          borderRadius: 999,
+                          border: active ? '1.5px solid #0F8B5A' : '1px solid #BBF7D0',
+                          background: active ? '#0F8B5A' : '#FFFFFF',
+                          color: active ? '#FFFFFF' : '#166534',
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <span>{item.displayDate}</span>
+                        <span
+                          style={{
+                            background: active ? 'rgba(255,255,255,0.22)' : '#DCFCE7',
+                            color: active ? '#FFFFFF' : '#15803D',
+                            padding: '0 6px',
+                            borderRadius: 999,
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                          }}
+                        >
+                          {item.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Schedules Table */}
           <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 8, boxShadow: '0 1px 3px rgba(0,0,0,0.05)', overflow: 'hidden' }}>
@@ -1655,10 +1992,28 @@ export const MonthlyTpView: React.FC<MonthlyTpViewProps> = ({ onNavigateToBatche
             ) : filteredPlans.length === 0 ? (
               <div style={{ padding: '56px 20px', textAlign: 'center' }}>
                 <Calendar size={42} color="#CBD5E1" style={{ margin: '0 auto 12px auto' }} />
-                <p style={{ fontSize: 15, fontWeight: 800, color: '#0F172A', marginBottom: 6 }}>No Tour Plan Records Found</p>
-                <p style={{ fontSize: 12.5, color: '#64748B', maxWidth: 440, margin: '0 auto' }}>
-                  No tour plan matches the selected filters for month {selectedMonth}.
+                <p style={{ fontSize: 15, fontWeight: 800, color: '#0F172A', marginBottom: 6 }}>
+                  {scheduleViewTab === 'UNAPPROVED'
+                    ? 'No Unapproved Tour Plans Found'
+                    : selectedApprovedDate
+                    ? `No Approved Tour Plans on ${formatDateDDMMYYYY(selectedApprovedDate)}`
+                    : 'No Approved Tour Plans Found'}
                 </p>
+                <p style={{ fontSize: 12.5, color: '#64748B', maxWidth: 440, margin: '0 auto' }}>
+                  {scheduleViewTab === 'APPROVED' && selectedApprovedDate
+                    ? 'Select another date chip above or clear the date filter to view all approved plans for this month.'
+                    : `No ${scheduleViewTab.toLowerCase()} tour plan matches the selected filters for month ${selectedMonth}.`}
+                </p>
+                {scheduleViewTab === 'APPROVED' && selectedApprovedDate && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedApprovedDate('')}
+                    className="btn-enterprise secondary sm"
+                    style={{ marginTop: 14 }}
+                  >
+                    Clear Date Filter
+                  </button>
+                )}
                 {Object.entries(pendingPlansByMonth).some(([m, info]) => m !== selectedMonth && info.count > 0) && (
                   <div style={{ marginTop: 18 }}>
                     {Object.entries(pendingPlansByMonth).map(([m, info]) => {

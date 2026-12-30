@@ -15,8 +15,64 @@ let _bestRecentCoords: LocationCoords | null = null;
 let _watchSubscription: Location.LocationSubscription | null = null;
 const _listeners = new Set<(coords: LocationCoords) => void>();
 
+function hasValidCoords(coords: LocationCoords | null | undefined): coords is LocationCoords {
+  return Boolean(
+    coords &&
+      typeof coords.latitude === 'number' &&
+      typeof coords.longitude === 'number' &&
+      Number.isFinite(coords.latitude) &&
+      Number.isFinite(coords.longitude) &&
+      !(coords.latitude === 0 && coords.longitude === 0),
+  );
+}
+
+function extractCoordsFromPosition(pos: Location.LocationObject | null | undefined): LocationCoords | null {
+  if (!pos || !pos.coords) return null;
+  const rawCoords = pos.coords as any;
+  const isMocked = Boolean(pos.mocked || rawCoords.isMocked || rawCoords.mocked);
+  return {
+    latitude: pos.coords.latitude,
+    longitude: pos.coords.longitude,
+    accuracy: pos.coords.accuracy,
+    timestamp: pos.timestamp ?? Date.now(),
+    is_mocked: isMocked,
+  };
+}
+
+function pickBetterFreshFix(
+  a: LocationCoords | null,
+  b: LocationCoords | null,
+  now: number,
+  maxAgeMs: number,
+  maxAccuracy?: number,
+): LocationCoords | null {
+  const isCandidateValid = (c: LocationCoords | null): c is LocationCoords => {
+    if (!hasValidCoords(c) || c.is_mocked) return false;
+    if (!c.timestamp || now - c.timestamp >= maxAgeMs) return false;
+    if (maxAccuracy !== undefined) {
+      if (c.accuracy === null || c.accuracy === undefined || c.accuracy > maxAccuracy) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const validA = isCandidateValid(a);
+  const validB = isCandidateValid(b);
+  if (!validA && !validB) return null;
+  if (validA && !validB) return a;
+  if (!validA && validB) return b;
+  const accA = typeof a!.accuracy === 'number' ? a!.accuracy : Number.POSITIVE_INFINITY;
+  const accB = typeof b!.accuracy === 'number' ? b!.accuracy : Number.POSITIVE_INFINITY;
+  return accA <= accB ? a : b;
+}
+
 export const LocationService = {
-  
+  clearCache() {
+    _latestCoords = null;
+    _bestRecentCoords = null;
+  },
+
   async requestPermissions(): Promise<boolean> {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
@@ -27,7 +83,6 @@ export const LocationService = {
     }
   },
 
-  
   async ensureLocationServices(): Promise<boolean> {
     try {
       const enabled = await Location.hasServicesEnabledAsync();
@@ -44,7 +99,6 @@ export const LocationService = {
     }
   },
 
-  
   async startWatching(onUpdate?: (coords: LocationCoords) => void): Promise<() => void> {
     if (onUpdate) {
       _listeners.add(onUpdate);
@@ -66,47 +120,34 @@ export const LocationService = {
               distanceInterval: 1,
             },
             (location) => {
-              if (location && location.coords) {
-                const isMocked = !!(
-                  location.mocked ||
-                  (location.coords as any).isMocked ||
-                  (location.coords as any).mocked
-                );
+              const coords = extractCoordsFromPosition(location);
+              if (!coords || !hasValidCoords(coords)) return;
 
-                const coords: LocationCoords = {
-                  latitude: location.coords.latitude,
-                  longitude: location.coords.longitude,
-                  accuracy: location.coords.accuracy,
-                  timestamp: location.timestamp,
-                  is_mocked: isMocked,
-                };
+              _latestCoords = coords;
 
-                _latestCoords = coords;
-
-                
-                const prevBestAgeMs =
-                  _bestRecentCoords?.timestamp ? Date.now() - _bestRecentCoords.timestamp : Number.POSITIVE_INFINITY;
-                const prevBestStale = prevBestAgeMs > 60000;
-                if (
-                  !_bestRecentCoords ||
+              const prevBestAgeMs =
+                _bestRecentCoords?.timestamp ? Date.now() - _bestRecentCoords.timestamp : Number.POSITIVE_INFINITY;
+              const prevBestStale = prevBestAgeMs > 60000;
+              if (
+                !coords.is_mocked &&
+                (!_bestRecentCoords ||
                   prevBestStale ||
                   (coords.accuracy !== null &&
                     coords.accuracy !== undefined &&
                     (_bestRecentCoords.accuracy === null ||
                       _bestRecentCoords.accuracy === undefined ||
-                      coords.accuracy <= _bestRecentCoords.accuracy))
-                ) {
-                  _bestRecentCoords = coords;
-                }
-
-                _listeners.forEach((listener) => {
-                  try {
-                    listener(coords);
-                  } catch (e) {
-                    console.warn('[LocationService] Listener error:', e);
-                  }
-                });
+                      coords.accuracy <= _bestRecentCoords.accuracy)))
+              ) {
+                _bestRecentCoords = coords;
               }
+
+              _listeners.forEach((listener) => {
+                try {
+                  listener(coords);
+                } catch (e) {
+                  console.warn('[LocationService] Listener error:', e);
+                }
+              });
             },
           );
         }
@@ -126,7 +167,6 @@ export const LocationService = {
     };
   },
 
-  
   stopWatching() {
     if (_watchSubscription) {
       _watchSubscription.remove();
@@ -135,35 +175,30 @@ export const LocationService = {
     _listeners.clear();
   },
 
-  
   async getCurrentLocation(options?: {
     timeoutMs?: number;
     targetAccuracy?: number;
     maxAgeMs?: number;
+    forceFresh?: boolean;
   }): Promise<LocationCoords | null> {
     const timeoutMs = options?.timeoutMs ?? 12000;
-    const targetAccuracy = options?.targetAccuracy ?? 25; 
-    const maxAgeMs = options?.maxAgeMs ?? 15000; 
+    const targetAccuracy = options?.targetAccuracy ?? 25;
+    const maxAgeMs = options?.maxAgeMs ?? 30000;
+    const forceFresh = Boolean(options?.forceFresh);
+    const fastReuseAccuracy = Math.max(targetAccuracy, 45);
+    const usableAccuracyLimit = Math.max(targetAccuracy, 60);
 
-    
     const now = Date.now();
-    if (_latestCoords && _latestCoords.timestamp && now - _latestCoords.timestamp < maxAgeMs) {
-      if (
-        _latestCoords.accuracy !== null &&
-        _latestCoords.accuracy !== undefined &&
-        _latestCoords.accuracy <= targetAccuracy
-      ) {
-        return _latestCoords;
-      }
-    }
-
-    if (_bestRecentCoords && _bestRecentCoords.timestamp && now - _bestRecentCoords.timestamp < maxAgeMs) {
-      if (
-        _bestRecentCoords.accuracy !== null &&
-        _bestRecentCoords.accuracy !== undefined &&
-        _bestRecentCoords.accuracy <= targetAccuracy
-      ) {
-        return _bestRecentCoords;
+    if (!forceFresh && maxAgeMs > 0) {
+      const fastCached = pickBetterFreshFix(
+        _latestCoords,
+        _bestRecentCoords,
+        now,
+        maxAgeMs,
+        fastReuseAccuracy,
+      );
+      if (fastCached) {
+        return fastCached;
       }
     }
 
@@ -173,17 +208,20 @@ export const LocationService = {
 
       await this.ensureLocationServices();
 
-      
-      
       const nowCheck = Date.now();
-      const isFresh = (c: LocationCoords | null | undefined): c is LocationCoords =>
-        Boolean(c && c.timestamp && nowCheck - c.timestamp < maxAgeMs);
       let bestFix: LocationCoords | null =
-        isFresh(_latestCoords) ? _latestCoords : isFresh(_bestRecentCoords) ? _bestRecentCoords : null;
+        !forceFresh && maxAgeMs > 0
+          ? pickBetterFreshFix(_latestCoords, _bestRecentCoords, nowCheck, maxAgeMs)
+          : null;
 
       const convergencePromise = new Promise<LocationCoords | null>(async (resolve) => {
         let isResolved = false;
         let tempWatcher: Location.LocationSubscription | null = null;
+        let overallTimer: ReturnType<typeof setTimeout> | null = null;
+        let convergeTimer: ReturnType<typeof setTimeout> | null = null;
+        const startTime = Date.now();
+        const maxTimeout = Math.min(timeoutMs, 4500);
+        const convergeWindowMs = 2500;
 
         const cleanup = () => {
           if (tempWatcher) {
@@ -192,139 +230,152 @@ export const LocationService = {
           }
         };
 
-        const timer = setTimeout(() => {
-          if (!isResolved) {
-            isResolved = true;
-            cleanup();
-            resolve(bestFix);
+        const finish = (fix: LocationCoords | null) => {
+          if (isResolved) return;
+          isResolved = true;
+          if (overallTimer) {
+            clearTimeout(overallTimer);
+            overallTimer = null;
           }
-        }, timeoutMs);
+          if (convergeTimer) {
+            clearTimeout(convergeTimer);
+            convergeTimer = null;
+          }
+          cleanup();
+          resolve(fix);
+        };
+
+        const isUsableFix = (c: LocationCoords | null): c is LocationCoords =>
+          hasValidCoords(c) &&
+          (c.accuracy === null || c.accuracy === undefined || c.accuracy <= usableAccuracyLimit);
+
+        const scheduleUsableConvergence = () => {
+          const elapsed = Date.now() - startTime;
+          const remainingMax = Math.max(0, maxTimeout - elapsed);
+          if (overallTimer) {
+            clearTimeout(overallTimer);
+          }
+          overallTimer = setTimeout(() => finish(bestFix), remainingMax);
+          if (!convergeTimer) {
+            const waitMs = Math.min(convergeWindowMs, remainingMax);
+            convergeTimer = setTimeout(() => finish(bestFix), waitMs);
+          }
+        };
+
+        if (isUsableFix(bestFix)) {
+          scheduleUsableConvergence();
+        } else {
+          overallTimer = setTimeout(() => finish(bestFix), timeoutMs);
+        }
 
         try {
-          tempWatcher = await Location.watchPositionAsync(
+          const sub = await Location.watchPositionAsync(
             {
               accuracy: Location.Accuracy.BestForNavigation,
               timeInterval: 1000,
               distanceInterval: 0.5,
             },
             (pos) => {
-              if (pos && pos.coords) {
-                const isMocked = !!(
-                  pos.mocked ||
-                  (pos.coords as any).isMocked ||
-                  (pos.coords as any).mocked
-                );
-                const fix: LocationCoords = {
-                  latitude: pos.coords.latitude,
-                  longitude: pos.coords.longitude,
-                  accuracy: pos.coords.accuracy,
-                  timestamp: pos.timestamp,
-                  is_mocked: isMocked,
-                };
+              const fix = extractCoordsFromPosition(pos);
+              if (!fix || !hasValidCoords(fix)) return;
 
-                _latestCoords = fix;
+              _latestCoords = fix;
 
-                if (
-                  !bestFix ||
-                  (fix.accuracy !== null &&
-                    fix.accuracy !== undefined &&
-                    (bestFix.accuracy === null ||
-                      bestFix.accuracy === undefined ||
-                      fix.accuracy <= bestFix.accuracy))
-                ) {
-                  bestFix = fix;
-                  _bestRecentCoords = fix;
-                }
+              if (fix.is_mocked) {
+                bestFix = fix;
+                finish(fix);
+                return;
+              }
 
-                
-                if (fix.accuracy !== null && fix.accuracy !== undefined && fix.accuracy <= targetAccuracy) {
-                  if (!isResolved) {
-                    isResolved = true;
-                    clearTimeout(timer);
-                    cleanup();
-                    resolve(fix);
-                  }
-                }
+              if (
+                !bestFix ||
+                bestFix.is_mocked ||
+                (fix.accuracy !== null &&
+                  fix.accuracy !== undefined &&
+                  (bestFix.accuracy === null ||
+                    bestFix.accuracy === undefined ||
+                    fix.accuracy <= bestFix.accuracy))
+              ) {
+                bestFix = fix;
+                _bestRecentCoords = fix;
+              }
+
+              if (
+                fix.accuracy !== null &&
+                fix.accuracy !== undefined &&
+                fix.accuracy <= targetAccuracy
+              ) {
+                finish(fix);
+                return;
+              }
+
+              if (isUsableFix(bestFix)) {
+                scheduleUsableConvergence();
               }
             },
           );
+          if (isResolved) {
+            sub.remove();
+          } else {
+            tempWatcher = sub;
+          }
         } catch {
-          
           try {
             const oneShot = await Location.getCurrentPositionAsync({
               accuracy: Location.Accuracy.Highest,
             });
-            if (oneShot && oneShot.coords) {
-              const fix: LocationCoords = {
-                latitude: oneShot.coords.latitude,
-                longitude: oneShot.coords.longitude,
-                accuracy: oneShot.coords.accuracy,
-                timestamp: oneShot.timestamp,
-                is_mocked: !!(oneShot.mocked || (oneShot.coords as any).isMocked),
-              };
+            const fix = extractCoordsFromPosition(oneShot);
+            if (fix && hasValidCoords(fix)) {
+              _latestCoords = fix;
+              if (!fix.is_mocked) {
+                _bestRecentCoords = fix;
+              }
               bestFix = fix;
             }
           } catch {}
 
-          if (!isResolved) {
-            isResolved = true;
-            clearTimeout(timer);
-            cleanup();
-            resolve(bestFix);
-          }
+          finish(bestFix);
         }
       });
 
       const result = await convergencePromise;
       if (result) return result;
 
-      
       const fallbackPos = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.High,
       });
-
-      if (fallbackPos && fallbackPos.coords) {
-        return {
-          latitude: fallbackPos.coords.latitude,
-          longitude: fallbackPos.coords.longitude,
-          accuracy: fallbackPos.coords.accuracy,
-          timestamp: fallbackPos.timestamp,
-          is_mocked: !!(fallbackPos.mocked || (fallbackPos.coords as any).isMocked),
-        };
+      const fallbackFix = extractCoordsFromPosition(fallbackPos);
+      if (fallbackFix && hasValidCoords(fallbackFix)) {
+        return fallbackFix;
       }
     } catch (err) {
       console.warn('[LocationService] GPS convergence notice:', err);
     }
 
-    
     try {
       const lastKnown = await Location.getLastKnownPositionAsync();
-      if (lastKnown && lastKnown.coords) {
-        const lastKnownMaxAge = Math.min(maxAgeMs, 2 * 60 * 1000);
-        const isRecent = lastKnown.timestamp ? Date.now() - lastKnown.timestamp < lastKnownMaxAge : false;
+      const lastFix = extractCoordsFromPosition(lastKnown);
+      if (lastFix && hasValidCoords(lastFix)) {
+        const lastKnownMaxAge = Math.min(maxAgeMs > 0 ? maxAgeMs : 30000, 2 * 60 * 1000);
+        const isRecent = lastFix.timestamp ? Date.now() - lastFix.timestamp < lastKnownMaxAge : false;
         if (isRecent) {
-          return {
-            latitude: lastKnown.coords.latitude,
-            longitude: lastKnown.coords.longitude,
-            accuracy: lastKnown.coords.accuracy,
-            timestamp: lastKnown.timestamp,
-            is_mocked: !!(lastKnown.mocked || (lastKnown.coords as any).isMocked),
-          };
+          return lastFix;
         }
       }
     } catch {}
 
-    const fallbackNow = Date.now();
-    if (_bestRecentCoords?.timestamp && fallbackNow - _bestRecentCoords.timestamp < maxAgeMs) {
-      return _bestRecentCoords;
-    }
-    if (_latestCoords?.timestamp && fallbackNow - _latestCoords.timestamp < maxAgeMs) {
-      return _latestCoords;
+    if (!forceFresh && maxAgeMs > 0) {
+      const fallbackNow = Date.now();
+      if (_bestRecentCoords?.timestamp && fallbackNow - _bestRecentCoords.timestamp < maxAgeMs) {
+        return _bestRecentCoords;
+      }
+      if (_latestCoords?.timestamp && fallbackNow - _latestCoords.timestamp < maxAgeMs) {
+        return _latestCoords;
+      }
     }
     return null;
   },
 
-  
   getAccuracyGrade(accuracyMeters?: number | null): {
     grade: AccuracyGrade;
     label: string;
@@ -364,14 +415,13 @@ export const LocationService = {
     };
   },
 
-  
   calculateDistanceMeters(
     lat1: number,
     lon1: number,
     lat2: number,
     lon2: number,
   ): number {
-    const R = 6371e3; 
+    const R = 6371e3;
     const phi1 = (lat1 * Math.PI) / 180;
     const phi2 = (lat2 * Math.PI) / 180;
     const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
@@ -388,14 +438,12 @@ export const LocationService = {
     return Math.round(R * c);
   },
 
-  
   calculateEffectiveGeofence(baseRadiusMeters?: number, accuracyMeters?: number | null): number {
     const base = Math.max(baseRadiusMeters || 50, 100);
     const accBuffer = Math.min(Math.max(accuracyMeters || 10, 0), 120);
     return Math.round(base + accBuffer);
   },
 
-  
   isWithinGeofence(
     currentLat: number,
     currentLon: number,
@@ -418,4 +466,3 @@ export const LocationService = {
     };
   },
 };
-

@@ -32,6 +32,21 @@ export interface SavedLocation {
   created_at: string;
 }
  
+export interface LocationBatchSummaryItem {
+  id: string;
+  batch_code: string;
+  name: string;
+  hq_id: string;
+  mr_id?: string;
+  count: number;
+}
+
+export interface LocationBatchSummary {
+  total: number;
+  unassignedCount: number;
+  batches: LocationBatchSummaryItem[];
+}
+
 export { encodeBatchInAddress, decodeBatchFromAddress } from '../../database/location-batch.utils';
 import { encodeBatchInAddress, decodeBatchFromAddress } from '../../database/location-batch.utils';
 
@@ -155,7 +170,18 @@ export class LocationsService implements OnModuleInit {
     this.locations = [];
   }
 
-  async getAllLocations(user?: any, query?: { batch_id?: string; mr_id?: string; category?: string }): Promise<SavedLocation[]> {
+  private async ensureLocationsFresh(): Promise<void> {
+    if (
+      this.locations.length === 0 &&
+      Array.isArray(this.db.savedLocations) &&
+      this.db.savedLocations.length > 0
+    ) {
+      this.locations = this.db.savedLocations.filter(
+        (l) => l && !this.db.deletedLocationIds.has(l.id),
+      );
+      this.db.savedLocations = this.locations;
+    }
+
     const now = Date.now();
     const isCacheStale = now - this.lastSupabaseSync > this.CACHE_TTL_MS;
 
@@ -163,11 +189,18 @@ export class LocationsService implements OnModuleInit {
       const client = this.db.supabase.getClient();
       if (client) {
         try {
-          const { data, error } = await client.from('saved_locations').select('*').order('created_at', { ascending: false });
+          const { data, error } = await client
+            .from('saved_locations')
+            .select('*')
+            .order('created_at', { ascending: false });
           if (!error && Array.isArray(data)) {
-            const remoteLocations = data.map((d: any) => this.mapSupabaseRecordToSavedLocation(d));
+            const remoteLocations = data
+              .map((d: any) => this.mapSupabaseRecordToSavedLocation(d))
+              .filter((l) => l && !this.db.deletedLocationIds.has(l.id));
             const remoteIds = new Set(remoteLocations.map((l) => l.id));
-            const keptLocal = this.locations.filter((l) => !remoteIds.has(l.id));
+            const keptLocal = this.locations.filter(
+              (l) => !remoteIds.has(l.id) && !this.db.deletedLocationIds.has(l.id),
+            );
             this.locations = [...remoteLocations, ...keptLocal];
             this.db.savedLocations = this.locations;
             this.lastSupabaseSync = now;
@@ -175,66 +208,154 @@ export class LocationsService implements OnModuleInit {
         } catch {}
       }
     }
+  }
 
-    let result = [...this.locations];
+  private getMrScopeContext(user: any) {
+    const mrId = user.id || user.sub;
+    const dbUser = this.db.users.find((u) => u.id === mrId) || user;
+    const hqLookup = dbUser.hq_id || dbUser.hq_code || dbUser.hq || dbUser.hq_name || dbUser.area_id;
+    const foundHq = hqLookup ? this.db.findHeadquarter(hqLookup) : null;
+    const userHq = (foundHq?.id || foundHq?.hq_id || dbUser.hq_id || '').toLowerCase().trim();
+    const userHqCode = (foundHq?.code || foundHq?.hq_code || dbUser.hq_code || '').toLowerCase().trim();
+
+    const hqBatchIds = new Set<string>();
+    const hqBatchCodes = new Set<string>();
+    const hqBatchLocIds = new Set<string>();
+    const hqBatches = (this.db.routeBatches || []).filter((rb) => {
+      const rbHqId = (rb.hq_id || '').toLowerCase().trim();
+      const rbHqCode = (rb.hq_code || '').toLowerCase().trim();
+      const matchesHq = Boolean(
+        (userHq && rbHqId && (rbHqId === userHq || rbHqId.includes(userHq) || userHq.includes(rbHqId))) ||
+          (userHqCode && rbHqCode && (rbHqCode === userHqCode || rbHqCode.includes(userHqCode))) ||
+          (mrId && rb.mr_id === mrId),
+      );
+      if (matchesHq) {
+        hqBatchIds.add(rb.id);
+        if (rb.batch_code) hqBatchCodes.add(rb.batch_code.toLowerCase());
+        (rb.location_ids || []).forEach((lid) => hqBatchLocIds.add(lid));
+      }
+      return matchesHq;
+    });
+
+    return { mrId, userHq, userHqCode, hqBatches, hqBatchIds, hqBatchCodes, hqBatchLocIds };
+  }
+
+  private getScopedLocations(user?: any, mrIdFilter?: string): SavedLocation[] {
+    let result = this.locations.filter((l) => l && !this.db.deletedLocationIds.has(l.id));
 
     // MR & Shared HQ Scope: Allow MRs in the same HQ to see and coordinate on locations and batch stops
     if (user && user.role === 'MR') {
-      const mrId = user.id || user.sub;
-      const dbUser = this.db.users.find((u) => u.id === mrId) || user;
-      const foundHq = (dbUser.hq_id || dbUser.hq_code || dbUser.hq || dbUser.area_id)
-        ? this.db.findHeadquarter(dbUser.hq_id || dbUser.hq_code || dbUser.hq || dbUser.area_id)
-        : null;
-      const userHq = (foundHq?.id || foundHq?.hq_id || dbUser.hq_id || '').toLowerCase().trim();
-      const userHqCode = (foundHq?.code || foundHq?.hq_code || '').toLowerCase().trim();
-
-      const hqBatchIds = new Set<string>();
-      const hqBatchCodes = new Set<string>();
-      const hqBatchLocIds = new Set<string>();
-      (this.db.routeBatches || []).forEach((rb) => {
-        const rbHqId = (rb.hq_id || '').toLowerCase().trim();
-        const rbHqCode = (rb.hq_code || '').toLowerCase().trim();
-        const matchesHq = Boolean(
-          (userHq && (rbHqId === userHq || rbHqId.includes(userHq) || userHq.includes(rbHqId))) ||
-          (userHqCode && (rbHqCode === userHqCode || rbHqCode.includes(userHqCode))) ||
-          (rb.mr_id === mrId)
-        );
-        if (matchesHq) {
-          hqBatchIds.add(rb.id);
-          if (rb.batch_code) hqBatchCodes.add(rb.batch_code.toLowerCase());
-          (rb.location_ids || []).forEach((lid) => hqBatchLocIds.add(lid));
-        }
-      });
+      const { mrId, userHq, userHqCode, hqBatchIds, hqBatchCodes, hqBatchLocIds } = this.getMrScopeContext(user);
 
       result = result.filter((l) => {
         const isCreatedByMe = l.created_by === mrId;
-        const matchesCreatedName = Boolean(user.name && l.created_by_name?.toLowerCase().includes(user.name.toLowerCase()));
+        const matchesCreatedName = Boolean(
+          user.name && l.created_by_name?.toLowerCase().includes(user.name.toLowerCase()),
+        );
         const isAssignedToMe = l.assigned_mr_id === mrId;
-        const matchesAssignedName = Boolean(user.name && l.assigned_mr_name?.toLowerCase().includes(user.name.toLowerCase()));
+        const matchesAssignedName = Boolean(
+          user.name && l.assigned_mr_name?.toLowerCase().includes(user.name.toLowerCase()),
+        );
         if (isCreatedByMe || matchesCreatedName || isAssignedToMe || matchesAssignedName) return true;
 
         // Shared HQ coordination:
         if (hqBatchLocIds.has(l.id)) return true;
-        if (l.batch_id && hqBatchIds.has(l.batch_id)) return true;
-        if (l.batch_code && hqBatchCodes.has(l.batch_code.toLowerCase())) return true;
+        if (l.batch_id && (hqBatchIds.has(l.batch_id) || hqBatchCodes.has(l.batch_id.toLowerCase()))) return true;
+        if (l.batch_code && (hqBatchCodes.has(l.batch_code.toLowerCase()) || hqBatchIds.has(l.batch_code))) return true;
 
         const creator = this.db.users.find((u) => u.id === l.created_by);
-        if (creator && userHq) {
+        if (creator && (userHq || userHqCode)) {
           const creatorHq = (creator.hq_id || creator.area_id || '').toLowerCase().trim();
-          if (creatorHq === userHq || (userHqCode && creatorHq === userHqCode)) return true;
+          const creatorHqCode = (creator.hq_code || '').toLowerCase().trim();
+          if (
+            (userHq && creatorHq && creatorHq === userHq) ||
+            (userHqCode && (creatorHq === userHqCode || creatorHqCode === userHqCode))
+          ) {
+            return true;
+          }
         }
 
         return false;
       });
-    } else if (query?.mr_id && query.mr_id !== 'ALL') {
-      result = result.filter((l) => l.created_by === query.mr_id);
+    } else if (mrIdFilter && mrIdFilter !== 'ALL') {
+      result = result.filter((l) => l.created_by === mrIdFilter);
     }
 
-    // Filter by route batch if requested
+    return result;
+  }
+
+  private getScopedBatches(user?: any) {
+    return user && user.role === 'MR'
+      ? this.getMrScopeContext(user).hqBatches
+      : this.db.routeBatches || [];
+  }
+
+  private buildLocationIdBatchMap(
+    batches: Array<{ id: string; location_ids?: string[] }>,
+  ): Map<string, string> {
+    const byLocationId = new Map<string, string>();
+    for (const rb of batches) {
+      for (const lid of rb.location_ids || []) {
+        if (lid && !byLocationId.has(lid)) {
+          byLocationId.set(lid, rb.id);
+        }
+      }
+    }
+    return byLocationId;
+  }
+
+  async getAllLocations(
+    user?: any,
+    query?: { batch_id?: string; mr_id?: string; category?: string },
+  ): Promise<SavedLocation[]> {
+    await this.ensureLocationsFresh();
+    let result = this.getScopedLocations(user, query?.mr_id);
+
+    // Filter by route batch if requested, matching getBatchSummary membership rules
     if (query?.batch_id && query.batch_id !== 'ALL') {
-      result = result.filter(
-        (l) => l.batch_id === query.batch_id || l.batch_code === query.batch_id,
-      );
+      const scopedBatches = this.getScopedBatches(user);
+      const batchIdByLocationId = this.buildLocationIdBatchMap(scopedBatches);
+
+      if (query.batch_id === 'UNASSIGNED') {
+        result = result.filter((l) => {
+          const locBatchId = l.batch_id ? String(l.batch_id).trim() : '';
+          const locBatchCode = l.batch_code ? String(l.batch_code).trim() : '';
+          return !locBatchId && !locBatchCode && !batchIdByLocationId.has(l.id);
+        });
+      } else {
+        const queryBatch = String(query.batch_id).trim();
+        const queryBatchLower = queryBatch.toLowerCase();
+        const matchedBatch = (this.db.routeBatches || []).find(
+          (b) =>
+            b.id === queryBatch ||
+            (!!b.batch_code && b.batch_code.toLowerCase() === queryBatchLower),
+        );
+        result = result.filter((l) => {
+          const locBatchId = l.batch_id ? String(l.batch_id).trim() : '';
+          const locBatchCode = l.batch_code ? String(l.batch_code).trim() : '';
+          if (locBatchId || locBatchCode) {
+            if (
+              locBatchId === queryBatch ||
+              locBatchId.toLowerCase() === queryBatchLower ||
+              locBatchCode === queryBatch ||
+              locBatchCode.toLowerCase() === queryBatchLower
+            ) {
+              return true;
+            }
+            if (matchedBatch) {
+              return (
+                locBatchId === matchedBatch.id ||
+                locBatchCode === matchedBatch.id ||
+                (!!matchedBatch.batch_code &&
+                  (locBatchId.toLowerCase() === matchedBatch.batch_code.toLowerCase() ||
+                    locBatchCode.toLowerCase() === matchedBatch.batch_code.toLowerCase()))
+              );
+            }
+            return false;
+          }
+          return Boolean(matchedBatch && batchIdByLocationId.get(l.id) === matchedBatch.id);
+        });
+      }
     }
 
     // Filter by category if requested
@@ -243,6 +364,106 @@ export class LocationsService implements OnModuleInit {
     }
 
     return result;
+  }
+
+  async getBatchSummary(user?: any): Promise<LocationBatchSummary> {
+    await this.ensureLocationsFresh();
+    const scopedLocations = this.getScopedLocations(user);
+    const scopedBatches = this.getScopedBatches(user);
+
+    const batchMap = new Map<string, LocationBatchSummaryItem>();
+    const byCode = new Map<string, LocationBatchSummaryItem>();
+    const byLocationId = new Map<string, LocationBatchSummaryItem>();
+    const batchIdByLocationId = this.buildLocationIdBatchMap(scopedBatches);
+
+    for (const rb of scopedBatches) {
+      if (batchMap.has(rb.id)) continue;
+      const item: LocationBatchSummaryItem = {
+        id: rb.id,
+        batch_code: rb.batch_code || '',
+        name: rb.name || rb.batch_code || rb.id,
+        hq_id: rb.hq_id || '',
+        mr_id: rb.mr_id,
+        count: 0,
+      };
+      batchMap.set(rb.id, item);
+      if (rb.batch_code) {
+        byCode.set(rb.batch_code.toLowerCase(), item);
+      }
+    }
+
+    for (const [lid, batchId] of batchIdByLocationId.entries()) {
+      const targetItem = batchMap.get(batchId);
+      if (targetItem) {
+        byLocationId.set(lid, targetItem);
+      }
+    }
+
+    let unassignedCount = 0;
+
+    for (const loc of scopedLocations) {
+      const locBatchId = loc.batch_id ? String(loc.batch_id).trim() : '';
+      const locBatchCode = loc.batch_code ? String(loc.batch_code).trim() : '';
+
+      let target: LocationBatchSummaryItem | undefined;
+      if (locBatchId || locBatchCode) {
+        target =
+          (locBatchId ? batchMap.get(locBatchId) : undefined) ||
+          (locBatchId ? byCode.get(locBatchId.toLowerCase()) : undefined) ||
+          (locBatchCode ? byCode.get(locBatchCode.toLowerCase()) : undefined) ||
+          (locBatchCode ? batchMap.get(locBatchCode) : undefined);
+
+        if (!target) {
+          const fallbackRb = (this.db.routeBatches || []).find(
+            (b) =>
+              (locBatchId && (b.id === locBatchId || b.batch_code === locBatchId)) ||
+              (locBatchCode &&
+                (b.batch_code?.toLowerCase() === locBatchCode.toLowerCase() || b.id === locBatchCode)),
+          );
+          if (fallbackRb) {
+            target = {
+              id: fallbackRb.id,
+              batch_code: fallbackRb.batch_code || '',
+              name: fallbackRb.name || fallbackRb.batch_code || fallbackRb.id,
+              hq_id: fallbackRb.hq_id || '',
+              mr_id: fallbackRb.mr_id,
+              count: 0,
+            };
+          } else {
+            const synthId = locBatchId || locBatchCode;
+            const creator = this.db.users.find(
+              (u) => u.id === loc.created_by || u.id === loc.assigned_mr_id,
+            );
+            target = {
+              id: synthId,
+              batch_code: locBatchCode || locBatchId,
+              name: (loc.batch_name && String(loc.batch_name).trim()) || locBatchCode || locBatchId,
+              hq_id: creator?.hq_id || '',
+              mr_id: loc.assigned_mr_id || (loc.created_by_role === 'MR' ? loc.created_by : undefined),
+              count: 0,
+            };
+          }
+          batchMap.set(target.id, target);
+          if (target.batch_code) {
+            byCode.set(target.batch_code.toLowerCase(), target);
+          }
+        }
+      } else if (byLocationId.has(loc.id)) {
+        target = byLocationId.get(loc.id);
+      }
+
+      if (target) {
+        target.count += 1;
+      } else {
+        unassignedCount += 1;
+      }
+    }
+
+    return {
+      total: scopedLocations.length,
+      unassignedCount,
+      batches: Array.from(batchMap.values()),
+    };
   }
 
   async getRecentUnreadLocations(): Promise<SavedLocation[]> {

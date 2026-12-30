@@ -19,7 +19,7 @@ import { LocationService } from '../services/locationService';
 import type { PhotoResult } from '../services/cameraService';
 import { InAppCameraModal, CapturedGeoPhoto } from '../components/InAppCameraModal';
 import { ApiConfig } from '../services/apiConfig';
-import { formatDateDDMMYYYY } from '../utils/dateFormatter';
+import { formatDateDDMMYYYY, toApiDateYYYYMMDD } from '../utils/dateFormatter';
 import * as FileSystem from 'expo-file-system';
 
 export interface MobileTaskItem {
@@ -106,10 +106,36 @@ interface TodayTasksScreenProps {
 const MR_SUSPENDED_VISIBILITY_DAYS = 4;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
+function getTodayDateString(d: Date = new Date()): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function getTomorrowDateString(d: Date = new Date()): string {
+  const next = new Date(d);
+  next.setDate(next.getDate() + 1);
+  return getTodayDateString(next);
+}
+
+function toLocalIsoDateFromTimestamp(ts?: string): string {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (!isNaN(d.getTime())) {
+    return getTodayDateString(d);
+  }
+  return normalizeDateToIsoForAge(ts);
+}
+
 function normalizeDateToIsoForAge(dStr?: string): string {
   if (!dStr) return '';
   const trimmed = dStr.trim();
-  const parts = trimmed.split(/[-/]/);
+  const dateOnly =
+    trimmed.includes('T') && /^\d{4}[-/]\d{1,2}[-/]\d{1,2}T/.test(trimmed)
+      ? trimmed.split('T')[0]
+      : trimmed;
+  const parts = dateOnly.split(/[-/]/);
   if (parts.length === 3) {
     if (parts[0].length === 4) {
       return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
@@ -118,7 +144,7 @@ function normalizeDateToIsoForAge(dStr?: string): string {
       return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
     }
   }
-  return trimmed.slice(0, 10);
+  return dateOnly.slice(0, 10);
 }
 
 function isSuspendedBeyondVisibilityWindow(
@@ -358,6 +384,10 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
   
   const [taskTab, setTaskTab] = useState<'AGENDA' | 'HISTORY'>('AGENDA');
   const [agendaFilter, setAgendaFilter] = useState<'ASSIGNED' | 'SUSPENDED'>('ASSIGNED');
+  const todayIso = getTodayDateString();
+  const tomorrowIso = getTomorrowDateString();
+  const [suspendedDateFilter, setSuspendedDateFilter] = useState<'TODAY' | 'TOMORROW' | 'RECENT_4D' | 'CUSTOM'>('TODAY');
+  const [suspendedCustomDate, setSuspendedCustomDate] = useState<string>(() => getTodayDateString());
 
   
   const isCancelledTask = (status?: string): boolean => {
@@ -385,8 +415,49 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
     });
   const assignedAgendaTasks = agendaTasks.filter((t) => t.status !== 'SUSPENDED');
   const suspendedAgendaTasks = agendaTasks.filter((t) => t.status === 'SUSPENDED');
+
+  const matchesSuspendedFilter = (
+    task: MobileTaskItem,
+    mode: 'TODAY' | 'TOMORROW' | 'RECENT_4D' | 'CUSTOM',
+    customInput: string,
+  ): boolean => {
+    if (mode === 'RECENT_4D') return true;
+    const taskIso = normalizeDateToIsoForAge(task.date);
+    const suspIso = toLocalIsoDateFromTimestamp(task.suspended_at);
+    if (mode === 'TODAY') {
+      return taskIso === todayIso || suspIso === todayIso;
+    }
+    if (mode === 'TOMORROW') {
+      return taskIso === tomorrowIso;
+    }
+    const cleaned = customInput.trim();
+    if (!cleaned) return true;
+    const targetIso = toApiDateYYYYMMDD(cleaned) || normalizeDateToIsoForAge(cleaned);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(targetIso)) {
+      return taskIso === targetIso || suspIso === targetIso;
+    }
+    return taskIso.includes(cleaned) || suspIso.includes(cleaned);
+  };
+
+  const todaySuspendedCount = suspendedAgendaTasks.filter((t) =>
+    matchesSuspendedFilter(t, 'TODAY', ''),
+  ).length;
+  const tomorrowSuspendedCount = suspendedAgendaTasks.filter((t) =>
+    matchesSuspendedFilter(t, 'TOMORROW', ''),
+  ).length;
+  const availableSuspendedDates = React.useMemo(() => {
+    const dates = new Set<string>();
+    suspendedAgendaTasks.forEach((t) => {
+      const iso = normalizeDateToIsoForAge(t.date);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) dates.add(iso);
+    });
+    return Array.from(dates).sort((a, b) => b.localeCompare(a));
+  }, [suspendedAgendaTasks]);
+  const filteredSuspendedTasks = suspendedAgendaTasks.filter((t) =>
+    matchesSuspendedFilter(t, suspendedDateFilter, suspendedCustomDate),
+  );
   const visibleAgendaTasks =
-    agendaFilter === 'SUSPENDED' ? suspendedAgendaTasks : assignedAgendaTasks;
+    agendaFilter === 'SUSPENDED' ? filteredSuspendedTasks : assignedAgendaTasks;
   const historyTasks = myTasks.filter((t) => t.status === 'COMPLETED' && !isCancelledTask(t.status));
 
   
@@ -394,7 +465,7 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
   const isInitialLoadRef = React.useRef<boolean>(true);
 
   
-  const [historyDateFilter, setHistoryDateFilter] = useState<string>('ALL');
+  const [historyDateFilter, setHistoryDateFilter] = useState<string>(() => getTodayDateString());
 
   
   useEffect(() => {
@@ -590,18 +661,21 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
   const availableHistoryDates = React.useMemo(() => {
     const dates = new Set<string>();
     historyTasks.forEach((t) => {
-      const d = formatDateDDMMYYYY(t.date || t.completed_at || '');
-      if (d) dates.add(d);
+      const iso = normalizeDateToIsoForAge(t.date) || toLocalIsoDateFromTimestamp(t.completed_at);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(iso) && iso !== todayIso) {
+        dates.add(iso);
+      }
     });
-    return Array.from(dates);
-  }, [historyTasks]);
+    return Array.from(dates).sort((a, b) => b.localeCompare(a));
+  }, [historyTasks, todayIso]);
 
   
   const filteredHistoryTasks = React.useMemo(() => {
     if (historyDateFilter === 'ALL') return historyTasks;
     return historyTasks.filter((t) => {
-      const d = formatDateDDMMYYYY(t.date || t.completed_at || '');
-      return d === historyDateFilter;
+      const taskIso = normalizeDateToIsoForAge(t.date);
+      const completedIso = toLocalIsoDateFromTimestamp(t.completed_at);
+      return taskIso === historyDateFilter || completedIso === historyDateFilter;
     });
   }, [historyTasks, historyDateFilter]);
 
@@ -1299,19 +1373,163 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
             </TouchableOpacity>
           </View>
 
+          {/* Suspended Tasks Date Filter Chips */}
+          {agendaFilter === 'SUSPENDED' && (
+            <View style={styles.suspendedDateFilterBox}>
+              <Text style={styles.suspendedDateFilterTitle}>Filter Suspended Tasks by Date</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <TouchableOpacity
+                    style={[
+                      styles.suspendedDateChip,
+                      suspendedDateFilter === 'TODAY' && styles.suspendedDateChipActive,
+                    ]}
+                    onPress={() => setSuspendedDateFilter('TODAY')}
+                  >
+                    <Text
+                      style={[
+                        styles.suspendedDateChipText,
+                        suspendedDateFilter === 'TODAY' && styles.suspendedDateChipTextActive,
+                      ]}
+                    >
+                      Today ({todaySuspendedCount})
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.suspendedDateChip,
+                      suspendedDateFilter === 'TOMORROW' && styles.suspendedDateChipActive,
+                    ]}
+                    onPress={() => setSuspendedDateFilter('TOMORROW')}
+                  >
+                    <Text
+                      style={[
+                        styles.suspendedDateChipText,
+                        suspendedDateFilter === 'TOMORROW' && styles.suspendedDateChipTextActive,
+                      ]}
+                    >
+                      Tomorrow ({tomorrowSuspendedCount})
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.suspendedDateChip,
+                      suspendedDateFilter === 'RECENT_4D' && styles.suspendedDateChipActive,
+                    ]}
+                    onPress={() => setSuspendedDateFilter('RECENT_4D')}
+                  >
+                    <Text
+                      style={[
+                        styles.suspendedDateChipText,
+                        suspendedDateFilter === 'RECENT_4D' && styles.suspendedDateChipTextActive,
+                      ]}
+                    >
+                      Recent 4 Days ({suspendedAgendaTasks.length})
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.suspendedDateChip,
+                      suspendedDateFilter === 'CUSTOM' && styles.suspendedDateChipActive,
+                    ]}
+                    onPress={() => setSuspendedDateFilter('CUSTOM')}
+                  >
+                    <Text
+                      style={[
+                        styles.suspendedDateChipText,
+                        suspendedDateFilter === 'CUSTOM' && styles.suspendedDateChipTextActive,
+                      ]}
+                    >
+                      Pick Date
+                    </Text>
+                  </TouchableOpacity>
+
+                  {availableSuspendedDates.map((dateIso) => {
+                    const isPicked =
+                      suspendedDateFilter === 'CUSTOM' &&
+                      (toApiDateYYYYMMDD(suspendedCustomDate) || normalizeDateToIsoForAge(suspendedCustomDate)) === dateIso;
+                    return (
+                      <TouchableOpacity
+                        key={dateIso}
+                        style={[
+                          styles.suspendedDateChip,
+                          isPicked && styles.suspendedDateChipActive,
+                        ]}
+                        onPress={() => {
+                          setSuspendedCustomDate(dateIso);
+                          setSuspendedDateFilter('CUSTOM');
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.suspendedDateChipText,
+                            isPicked && styles.suspendedDateChipTextActive,
+                          ]}
+                        >
+                          📅 {formatDateDDMMYYYY(dateIso)}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+
+              {suspendedDateFilter === 'CUSTOM' && (
+                <View style={styles.suspendedCustomDateRow}>
+                  <TextInput
+                    style={styles.suspendedCustomDateInput}
+                    value={suspendedCustomDate}
+                    onChangeText={setSuspendedCustomDate}
+                    placeholder="YYYY-MM-DD (e.g. 2026-12-30)"
+                    placeholderTextColor="#94A3B8"
+                    autoCapitalize="none"
+                  />
+                  <TouchableOpacity
+                    style={styles.suspendedCustomResetBtn}
+                    onPress={() => {
+                      setSuspendedCustomDate(todayIso);
+                      setSuspendedDateFilter('TODAY');
+                    }}
+                  >
+                    <Text style={styles.suspendedCustomResetText}>Today</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          )}
+
           {/* Active Agenda Task List */}
           {visibleAgendaTasks.length === 0 ? (
             <View style={[styles.emptyCard, { alignItems: 'center', paddingVertical: 28 }]}>
               <Text style={[styles.emptyText, { fontWeight: '800', color: '#0F172A', fontSize: 15, marginBottom: 6 }]}>
-                {agendaFilter === 'SUSPENDED' ? 'No Suspended Tasks' : 'No Assigned Calls Pending'}
+                {agendaFilter === 'SUSPENDED'
+                  ? suspendedAgendaTasks.length > 0
+                    ? 'No Suspended Tasks for This Date'
+                    : 'No Suspended Tasks'
+                  : 'No Assigned Calls Pending'}
               </Text>
               <Text style={{ fontSize: 12.5, color: '#475569', textAlign: 'center', marginBottom: 16, paddingHorizontal: 16, lineHeight: 18 }}>
                 {agendaFilter === 'SUSPENDED'
-                  ? 'Only tasks suspended within the last 4 days appear here. Older suspended tasks are managed on the Admin Dashboard.'
+                  ? suspendedAgendaTasks.length > 0
+                    ? `You have ${suspendedAgendaTasks.length} suspended task(s) across the last 4 days. Tap below or pick another date above.`
+                    : 'Only tasks suspended within the last 4 days appear here. Older suspended tasks are managed on the Admin Dashboard.'
                   : historyTasks.length > 0
                   ? 'You have completed all assigned calls. Open Completed above to review visits or add orders.'
                   : 'When your manager assigns a visit or approves your Monthly Tour Plan, your calls will appear here.'}
               </Text>
+              {agendaFilter === 'SUSPENDED' && suspendedAgendaTasks.length > 0 && suspendedDateFilter !== 'RECENT_4D' && (
+                <TouchableOpacity
+                  style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', minHeight: 44, paddingVertical: 10, paddingHorizontal: 18, borderRadius: 8, justifyContent: 'center' }}
+                  onPress={() => setSuspendedDateFilter('RECENT_4D')}
+                >
+                  <Text style={{ color: '#B91C1C', fontWeight: '700', fontSize: 13 }}>
+                    Show Recent 4 Days ({suspendedAgendaTasks.length})
+                  </Text>
+                </TouchableOpacity>
+              )}
               {agendaFilter === 'ASSIGNED' && suspendedAgendaTasks.length > 0 && (
                 <TouchableOpacity
                   style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', minHeight: 44, paddingVertical: 10, paddingHorizontal: 18, borderRadius: 8, justifyContent: 'center', marginBottom: historyTasks.length > 0 ? 10 : 0 }}
@@ -1509,6 +1727,23 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
               <TouchableOpacity
                 style={[
                   styles.historyDateChip,
+                  historyDateFilter === todayIso && styles.historyDateChipActive,
+                ]}
+                onPress={() => setHistoryDateFilter(todayIso)}
+              >
+                <Text
+                  style={[
+                    styles.historyDateChipText,
+                    historyDateFilter === todayIso && styles.historyDateChipTextActive,
+                  ]}
+                >
+                  Today ({formatDateDDMMYYYY(todayIso)})
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.historyDateChip,
                   historyDateFilter === 'ALL' && styles.historyDateChipActive,
                 ]}
                 onPress={() => setHistoryDateFilter('ALL')}
@@ -1523,22 +1758,22 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
                 </Text>
               </TouchableOpacity>
 
-              {availableHistoryDates.map((dateStr) => (
+              {availableHistoryDates.map((dateIso) => (
                 <TouchableOpacity
-                  key={dateStr}
+                  key={dateIso}
                   style={[
                     styles.historyDateChip,
-                    historyDateFilter === dateStr && styles.historyDateChipActive,
+                    historyDateFilter === dateIso && styles.historyDateChipActive,
                   ]}
-                  onPress={() => setHistoryDateFilter(dateStr)}
+                  onPress={() => setHistoryDateFilter(dateIso)}
                 >
                   <Text
                     style={[
                       styles.historyDateChipText,
-                      historyDateFilter === dateStr && styles.historyDateChipTextActive,
+                      historyDateFilter === dateIso && styles.historyDateChipTextActive,
                     ]}
                   >
-                    📅 {dateStr}
+                    📅 {formatDateDDMMYYYY(dateIso)}
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -1552,7 +1787,11 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
                 📊 Work Completed Summary
               </Text>
               <Text style={styles.historySummaryBadge}>
-                {historyDateFilter === 'ALL' ? 'All Dates Combined' : historyDateFilter}
+                {historyDateFilter === 'ALL'
+                  ? 'All Dates Combined'
+                  : historyDateFilter === todayIso
+                  ? `Today • ${formatDateDDMMYYYY(todayIso)}`
+                  : formatDateDDMMYYYY(historyDateFilter)}
               </Text>
             </View>
 
@@ -1588,13 +1827,29 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
           {filteredHistoryTasks.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={[styles.emptyText, { fontWeight: '700', color: '#0F172A', marginBottom: 4 }]}>
-                No Completed Visits Yet
+                No Completed Visits
               </Text>
               <Text style={[styles.emptyText, { textAlign: 'center' }]}>
-                {availableHistoryDates.length > 0 && historyDateFilter !== 'ALL'
-                  ? `No completed visits on ${historyDateFilter}. Choose All Dates above to view earlier visits.`
+                {historyTasks.length > 0 && historyDateFilter !== 'ALL'
+                  ? `No completed visits on ${formatDateDDMMYYYY(historyDateFilter)}. Choose All Dates above to view earlier visits.`
                   : 'Complete a visit from Today\'s Agenda to see your logged calls and orders here.'}
               </Text>
+              {historyTasks.length > 0 && historyDateFilter !== 'ALL' && (
+                <TouchableOpacity
+                  onPress={() => setHistoryDateFilter('ALL')}
+                  style={{
+                    marginTop: 12,
+                    backgroundColor: '#1A3C6E',
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 8,
+                  }}
+                >
+                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                    View All Completed ({historyTasks.length})
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           ) : (
             filteredHistoryTasks.map((task) => {
@@ -2780,6 +3035,74 @@ const styles = StyleSheet.create({
   },
   agendaFilterBtnSuspendedTextActive: {
     color: '#B91C1C',
+  },
+  suspendedDateFilterBox: {
+    backgroundColor: '#FFFFFF',
+    marginHorizontal: 14,
+    marginTop: 6,
+    marginBottom: 4,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  suspendedDateFilterTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#991B1B',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: 8,
+  },
+  suspendedDateChip: {
+    minHeight: 36,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 18,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    justifyContent: 'center',
+  },
+  suspendedDateChipActive: {
+    backgroundColor: '#DC2626',
+    borderColor: '#DC2626',
+  },
+  suspendedDateChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#991B1B',
+  },
+  suspendedDateChipTextActive: {
+    color: '#FFFFFF',
+  },
+  suspendedCustomDateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+  },
+  suspendedCustomDateInput: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    fontSize: 12.5,
+    color: '#0F172A',
+  },
+  suspendedCustomResetBtn: {
+    backgroundColor: '#1A3C6E',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  suspendedCustomResetText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '700',
   },
   segmentContainer: {
     flexDirection: 'row',
