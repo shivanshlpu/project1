@@ -423,9 +423,8 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
   ): boolean => {
     if (mode === 'RECENT_4D') return true;
     const taskIso = normalizeDateToIsoForAge(task.date);
-    const suspIso = toLocalIsoDateFromTimestamp(task.suspended_at);
     if (mode === 'TODAY') {
-      return taskIso === todayIso || suspIso === todayIso;
+      return taskIso === todayIso;
     }
     if (mode === 'TOMORROW') {
       return taskIso === tomorrowIso;
@@ -434,9 +433,9 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
     if (!cleaned) return true;
     const targetIso = toApiDateYYYYMMDD(cleaned) || normalizeDateToIsoForAge(cleaned);
     if (/^\d{4}-\d{2}-\d{2}$/.test(targetIso)) {
-      return taskIso === targetIso || suspIso === targetIso;
+      return taskIso === targetIso;
     }
-    return taskIso.includes(cleaned) || suspIso.includes(cleaned);
+    return taskIso.includes(cleaned) || formatDateDDMMYYYY(task.date).includes(cleaned);
   };
 
   const todaySuspendedCount = suspendedAgendaTasks.filter((t) =>
@@ -445,14 +444,20 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
   const tomorrowSuspendedCount = suspendedAgendaTasks.filter((t) =>
     matchesSuspendedFilter(t, 'TOMORROW', ''),
   ).length;
-  const availableSuspendedDates = React.useMemo(() => {
-    const dates = new Set<string>();
+  const suspendedDateCounts = React.useMemo(() => {
+    const counts = new Map<string, number>();
     suspendedAgendaTasks.forEach((t) => {
       const iso = normalizeDateToIsoForAge(t.date);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) dates.add(iso);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+        counts.set(iso, (counts.get(iso) || 0) + 1);
+      }
     });
-    return Array.from(dates).sort((a, b) => b.localeCompare(a));
+    return counts;
   }, [suspendedAgendaTasks]);
+  const availableSuspendedDates = React.useMemo(
+    () => Array.from(suspendedDateCounts.keys()).sort((a, b) => b.localeCompare(a)),
+    [suspendedDateCounts],
+  );
   const filteredSuspendedTasks = suspendedAgendaTasks.filter((t) =>
     matchesSuspendedFilter(t, suspendedDateFilter, suspendedCustomDate),
   );
@@ -461,11 +466,7 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
   const historyTasks = myTasks.filter((t) => t.status === 'COMPLETED' && !isCancelledTask(t.status));
 
   
-  const seenTaskIdsRef = React.useRef<Set<string>>(new Set());
-  const isInitialLoadRef = React.useRef<boolean>(true);
-
-  
-  const [historyDateFilter, setHistoryDateFilter] = useState<string>(() => getTodayDateString());
+  const [historyDateFilter, setHistoryDateFilter] = React.useState<string>(() => getTodayDateString());
 
   
   useEffect(() => {
@@ -615,10 +616,6 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
             `@ahtri_all_tasks_cache_${currentUserId}`,
             JSON.stringify(stripInlinePhotoForBulkCache(finalTasks))
           ).catch(() => {});
-
-          if (finalTasks.length === 0) {
-            seenTaskIdsRef.current.clear();
-          }
 
           setAllTasks(finalTasks);
         }
@@ -1377,105 +1374,114 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
           {agendaFilter === 'SUSPENDED' && (
             <View style={styles.suspendedDateFilterBox}>
               <Text style={styles.suspendedDateFilterTitle}>Filter Suspended Tasks by Date</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View style={{ flexDirection: 'row', gap: 6 }}>
-                  <TouchableOpacity
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                <TouchableOpacity
+                  style={[
+                    styles.suspendedDateChip,
+                    suspendedDateFilter === 'TODAY' && styles.suspendedDateChipActive,
+                  ]}
+                  onPress={() => setSuspendedDateFilter('TODAY')}
+                >
+                  <Text
                     style={[
-                      styles.suspendedDateChip,
-                      suspendedDateFilter === 'TODAY' && styles.suspendedDateChipActive,
+                      styles.suspendedDateChipText,
+                      suspendedDateFilter === 'TODAY' && styles.suspendedDateChipTextActive,
                     ]}
-                    onPress={() => setSuspendedDateFilter('TODAY')}
                   >
-                    <Text
-                      style={[
-                        styles.suspendedDateChipText,
-                        suspendedDateFilter === 'TODAY' && styles.suspendedDateChipTextActive,
-                      ]}
-                    >
-                      Today ({todaySuspendedCount})
-                    </Text>
-                  </TouchableOpacity>
+                    Today ({todaySuspendedCount})
+                  </Text>
+                </TouchableOpacity>
 
-                  <TouchableOpacity
+                <TouchableOpacity
+                  style={[
+                    styles.suspendedDateChip,
+                    suspendedDateFilter === 'TOMORROW' && styles.suspendedDateChipActive,
+                  ]}
+                  onPress={() => setSuspendedDateFilter('TOMORROW')}
+                >
+                  <Text
                     style={[
-                      styles.suspendedDateChip,
-                      suspendedDateFilter === 'TOMORROW' && styles.suspendedDateChipActive,
+                      styles.suspendedDateChipText,
+                      suspendedDateFilter === 'TOMORROW' && styles.suspendedDateChipTextActive,
                     ]}
-                    onPress={() => setSuspendedDateFilter('TOMORROW')}
                   >
-                    <Text
-                      style={[
-                        styles.suspendedDateChipText,
-                        suspendedDateFilter === 'TOMORROW' && styles.suspendedDateChipTextActive,
-                      ]}
-                    >
-                      Tomorrow ({tomorrowSuspendedCount})
-                    </Text>
-                  </TouchableOpacity>
+                    Tomorrow ({tomorrowSuspendedCount})
+                  </Text>
+                </TouchableOpacity>
 
-                  <TouchableOpacity
+                <TouchableOpacity
+                  style={[
+                    styles.suspendedDateChip,
+                    suspendedDateFilter === 'RECENT_4D' && styles.suspendedDateChipActive,
+                  ]}
+                  onPress={() => setSuspendedDateFilter('RECENT_4D')}
+                >
+                  <Text
                     style={[
-                      styles.suspendedDateChip,
-                      suspendedDateFilter === 'RECENT_4D' && styles.suspendedDateChipActive,
+                      styles.suspendedDateChipText,
+                      suspendedDateFilter === 'RECENT_4D' && styles.suspendedDateChipTextActive,
                     ]}
-                    onPress={() => setSuspendedDateFilter('RECENT_4D')}
                   >
-                    <Text
-                      style={[
-                        styles.suspendedDateChipText,
-                        suspendedDateFilter === 'RECENT_4D' && styles.suspendedDateChipTextActive,
-                      ]}
-                    >
-                      Recent 4 Days ({suspendedAgendaTasks.length})
-                    </Text>
-                  </TouchableOpacity>
+                    All Recent ({suspendedAgendaTasks.length})
+                  </Text>
+                </TouchableOpacity>
 
-                  <TouchableOpacity
+                <TouchableOpacity
+                  style={[
+                    styles.suspendedDateChip,
+                    suspendedDateFilter === 'CUSTOM' && styles.suspendedDateChipActive,
+                  ]}
+                  onPress={() => setSuspendedDateFilter('CUSTOM')}
+                >
+                  <Text
                     style={[
-                      styles.suspendedDateChip,
-                      suspendedDateFilter === 'CUSTOM' && styles.suspendedDateChipActive,
+                      styles.suspendedDateChipText,
+                      suspendedDateFilter === 'CUSTOM' && styles.suspendedDateChipTextActive,
                     ]}
-                    onPress={() => setSuspendedDateFilter('CUSTOM')}
                   >
-                    <Text
-                      style={[
-                        styles.suspendedDateChipText,
-                        suspendedDateFilter === 'CUSTOM' && styles.suspendedDateChipTextActive,
-                      ]}
-                    >
-                      Pick Date
-                    </Text>
-                  </TouchableOpacity>
+                    Pick Date
+                  </Text>
+                </TouchableOpacity>
+              </View>
 
-                  {availableSuspendedDates.map((dateIso) => {
-                    const isPicked =
-                      suspendedDateFilter === 'CUSTOM' &&
-                      (toApiDateYYYYMMDD(suspendedCustomDate) || normalizeDateToIsoForAge(suspendedCustomDate)) === dateIso;
-                    return (
-                      <TouchableOpacity
-                        key={dateIso}
-                        style={[
-                          styles.suspendedDateChip,
-                          isPicked && styles.suspendedDateChipActive,
-                        ]}
-                        onPress={() => {
-                          setSuspendedCustomDate(dateIso);
-                          setSuspendedDateFilter('CUSTOM');
-                        }}
-                      >
-                        <Text
+              {availableSuspendedDates.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ marginTop: 8 }}
+                >
+                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                    {availableSuspendedDates.map((dateIso) => {
+                      const isPicked =
+                        suspendedDateFilter === 'CUSTOM' &&
+                        (toApiDateYYYYMMDD(suspendedCustomDate) || normalizeDateToIsoForAge(suspendedCustomDate)) === dateIso;
+                      const countForDate = suspendedDateCounts.get(dateIso) || 0;
+                      return (
+                        <TouchableOpacity
+                          key={dateIso}
                           style={[
-                            styles.suspendedDateChipText,
-                            isPicked && styles.suspendedDateChipTextActive,
+                            styles.suspendedDateChip,
+                            isPicked && styles.suspendedDateChipActive,
                           ]}
+                          onPress={() => {
+                            setSuspendedCustomDate(dateIso);
+                            setSuspendedDateFilter('CUSTOM');
+                          }}
                         >
-                          📅 {formatDateDDMMYYYY(dateIso)}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </ScrollView>
+                          <Text
+                            style={[
+                              styles.suspendedDateChipText,
+                              isPicked && styles.suspendedDateChipTextActive,
+                            ]}
+                          >
+                            📅 {formatDateDDMMYYYY(dateIso)} ({countForDate})
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              )}
 
               {suspendedDateFilter === 'CUSTOM' && (
                 <View style={styles.suspendedCustomDateRow}>
@@ -1526,7 +1532,7 @@ export const TodayTasksScreen: React.FC<TodayTasksScreenProps> = ({
                   onPress={() => setSuspendedDateFilter('RECENT_4D')}
                 >
                   <Text style={{ color: '#B91C1C', fontWeight: '700', fontSize: 13 }}>
-                    Show Recent 4 Days ({suspendedAgendaTasks.length})
+                    Show All Recent ({suspendedAgendaTasks.length})
                   </Text>
                 </TouchableOpacity>
               )}

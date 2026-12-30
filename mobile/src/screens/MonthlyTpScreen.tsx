@@ -2629,13 +2629,39 @@ export const MonthlyTpScreen: React.FC<MonthlyTpScreenProps> = ({
               /* APPROVED TAB: Date Filter + Sorted Date Sequence */
               <View>
                 <View style={styles.approvedFilterCard}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#166534', textTransform: 'uppercase' }}>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                      marginBottom: 8,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        flex: 1,
+                        minWidth: 160,
+                        fontSize: 11,
+                        fontWeight: '800',
+                        color: '#166534',
+                        textTransform: 'uppercase',
+                      }}
+                    >
                       Approved Schedule • Sorted Date Sequence
                     </Text>
                     <TouchableOpacity
                       onPress={() => setApprovedSortAsc((prev) => !prev)}
-                      style={{ backgroundColor: '#DCFCE7', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, borderWidth: 1, borderColor: '#86EFAC' }}
+                      style={{
+                        flexShrink: 0,
+                        backgroundColor: '#DCFCE7',
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: 6,
+                        borderWidth: 1,
+                        borderColor: '#86EFAC',
+                      }}
                     >
                       <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#166534' }}>
                         {approvedSortAsc ? 'Date ↑ Earliest' : 'Date ↓ Latest'}
@@ -2643,105 +2669,113 @@ export const MonthlyTpScreen: React.FC<MonthlyTpScreenProps> = ({
                     </TouchableOpacity>
                   </View>
 
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
-                      <TouchableOpacity
-                        onPress={() => setApprovedDateFilterMode('ALL')}
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    <TouchableOpacity
+                      onPress={() => setApprovedDateFilterMode('ALL')}
+                      style={[
+                        styles.approvedDateChip,
+                        approvedDateFilterMode === 'ALL' && styles.approvedDateChipActive,
+                      ]}
+                    >
+                      <Text
                         style={[
-                          styles.approvedDateChip,
-                          approvedDateFilterMode === 'ALL' && styles.approvedDateChipActive,
+                          styles.approvedDateChipText,
+                          approvedDateFilterMode === 'ALL' && styles.approvedDateChipTextActive,
                         ]}
                       >
-                        <Text
-                          style={[
-                            styles.approvedDateChipText,
-                            approvedDateFilterMode === 'ALL' && styles.approvedDateChipTextActive,
-                          ]}
-                        >
-                          All ({approvedEntriesFlat.length})
-                        </Text>
-                      </TouchableOpacity>
+                        All ({approvedEntriesFlat.length})
+                      </Text>
+                    </TouchableOpacity>
 
-                      <TouchableOpacity
-                        onPress={() => setApprovedDateFilterMode('TODAY')}
+                    <TouchableOpacity
+                      onPress={() => setApprovedDateFilterMode('TODAY')}
+                      style={[
+                        styles.approvedDateChip,
+                        approvedDateFilterMode === 'TODAY' && styles.approvedDateChipActive,
+                      ]}
+                    >
+                      <Text
                         style={[
-                          styles.approvedDateChip,
-                          approvedDateFilterMode === 'TODAY' && styles.approvedDateChipActive,
+                          styles.approvedDateChipText,
+                          approvedDateFilterMode === 'TODAY' && styles.approvedDateChipTextActive,
                         ]}
                       >
-                        <Text
-                          style={[
-                            styles.approvedDateChipText,
-                            approvedDateFilterMode === 'TODAY' && styles.approvedDateChipTextActive,
-                          ]}
-                        >
-                          Today ({todayApprovedCount})
-                        </Text>
-                      </TouchableOpacity>
+                        Today ({todayApprovedCount})
+                      </Text>
+                    </TouchableOpacity>
 
-                      <TouchableOpacity
-                        onPress={() => setApprovedDateFilterMode('UPCOMING')}
+                    <TouchableOpacity
+                      onPress={() => setApprovedDateFilterMode('UPCOMING')}
+                      style={[
+                        styles.approvedDateChip,
+                        approvedDateFilterMode === 'UPCOMING' && styles.approvedDateChipActive,
+                      ]}
+                    >
+                      <Text
                         style={[
-                          styles.approvedDateChip,
-                          approvedDateFilterMode === 'UPCOMING' && styles.approvedDateChipActive,
+                          styles.approvedDateChipText,
+                          approvedDateFilterMode === 'UPCOMING' && styles.approvedDateChipTextActive,
                         ]}
                       >
-                        <Text
-                          style={[
-                            styles.approvedDateChipText,
-                            approvedDateFilterMode === 'UPCOMING' && styles.approvedDateChipTextActive,
-                          ]}
-                        >
-                          Upcoming ({upcomingApprovedCount})
-                        </Text>
-                      </TouchableOpacity>
+                        Upcoming ({upcomingApprovedCount})
+                      </Text>
+                    </TouchableOpacity>
 
-                      <TouchableOpacity
-                        onPress={() => setApprovedDateFilterMode('CUSTOM')}
+                    <TouchableOpacity
+                      onPress={() => setApprovedDateFilterMode('CUSTOM')}
+                      style={[
+                        styles.approvedDateChip,
+                        approvedDateFilterMode === 'CUSTOM' && styles.approvedDateChipActive,
+                      ]}
+                    >
+                      <Text
                         style={[
-                          styles.approvedDateChip,
-                          approvedDateFilterMode === 'CUSTOM' && styles.approvedDateChipActive,
+                          styles.approvedDateChipText,
+                          approvedDateFilterMode === 'CUSTOM' && styles.approvedDateChipTextActive,
                         ]}
                       >
-                        <Text
-                          style={[
-                            styles.approvedDateChipText,
-                            approvedDateFilterMode === 'CUSTOM' && styles.approvedDateChipTextActive,
-                          ]}
-                        >
-                          Pick Date
-                        </Text>
-                      </TouchableOpacity>
+                        Pick Date
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
 
-                      {distinctApprovedDates.map((dIso) => {
-                        const isPicked =
-                          approvedDateFilterMode === 'CUSTOM' &&
-                          toApiDateYYYYMMDD(approvedCustomDate) === dIso;
-                        return (
-                          <TouchableOpacity
-                            key={dIso}
-                            onPress={() => {
-                              setApprovedCustomDate(dIso);
-                              setApprovedDateFilterMode('CUSTOM');
-                            }}
-                            style={[
-                              styles.approvedDateChip,
-                              isPicked && styles.approvedDateChipActive,
-                            ]}
-                          >
-                            <Text
+                  {distinctApprovedDates.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      style={{ marginTop: 8 }}
+                    >
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        {distinctApprovedDates.map((dIso) => {
+                          const isPicked =
+                            approvedDateFilterMode === 'CUSTOM' &&
+                            toApiDateYYYYMMDD(approvedCustomDate) === dIso;
+                          return (
+                            <TouchableOpacity
+                              key={dIso}
+                              onPress={() => {
+                                setApprovedCustomDate(dIso);
+                                setApprovedDateFilterMode('CUSTOM');
+                              }}
                               style={[
-                                styles.approvedDateChipText,
-                                isPicked && styles.approvedDateChipTextActive,
+                                styles.approvedDateChip,
+                                isPicked && styles.approvedDateChipActive,
                               ]}
                             >
-                              📅 {formatDateDDMMYYYY(dIso)}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                  </ScrollView>
+                              <Text
+                                style={[
+                                  styles.approvedDateChipText,
+                                  isPicked && styles.approvedDateChipTextActive,
+                                ]}
+                              >
+                                📅 {formatDateDDMMYYYY(dIso)}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </ScrollView>
+                  )}
 
                   {approvedDateFilterMode === 'CUSTOM' && (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
