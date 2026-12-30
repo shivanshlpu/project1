@@ -26,22 +26,22 @@ export interface AppVersionData {
 const defaultAppVersion: AppVersionData = {
   appName: 'AHTRI FFA',
   packageName: 'com.ahtri.ffa',
-  latestVersion: process.env.LATEST_APP_VERSION || '1.0.69',
-  latestVersionCode: parseInt(process.env.LATEST_VERSION_CODE || '70', 10),
-  minimumVersion: process.env.MIN_APP_VERSION || '1.0.69',
+  latestVersion: process.env.LATEST_APP_VERSION || '1.0.70',
+  latestVersionCode: parseInt(process.env.LATEST_VERSION_CODE || '71', 10),
+  minimumVersion: process.env.MIN_APP_VERSION || '1.0.70',
   downloadUrl:
     process.env.APP_APK_URL ||
-    'https://github.com/shivanshlpu/project1/releases/download/v1.0.69/ahtri-ffa-mobile.apk',
+    'https://github.com/shivanshlpu/project1/releases/download/v1.0.70/ahtri-ffa-mobile.apk',
   forceUpdate: process.env.FORCE_APP_UPDATE !== 'false',
   isActive: true,
-  releaseDate: '2026-12-29',
+  releaseDate: '2026-12-31',
   publishedAt: new Date().toISOString(),
   publishedBy: 'System Admin',
   releaseNotes: [
-    'Mandatory Update: Please install v1.0.69 to continue using AHTRI FFA Mobile',
-    'Device Security Checks: Fake GPS, Developer Mode, USB Debugging & Root detection synced to Admin Dashboard',
-    'Camera Troubleshooting Diagnostics: Watchdog, clear error display, Try Back Camera & Phone Camera fallback',
-    'Full Notification Deduplication: Stopped repeating opening, closing, task, approval & update messages on FCM and app open',
+    'Mandatory Update: Please install v1.0.70 to continue using AHTRI FFA Mobile',
+    'Location & Camera Reliability: Faster GPS accuracy locks & geotagged in-app camera improvements',
+    'Agenda, Monthly TP & Doctor Directory Updates: Smoother route scheduling and visit workflows',
+    'Includes v1.0.69 Device Security & Duplicate Notification Fixes',
   ],
 };
 
