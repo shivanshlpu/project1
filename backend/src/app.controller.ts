@@ -26,22 +26,22 @@ export interface AppVersionData {
 const defaultAppVersion: AppVersionData = {
   appName: 'AHTRI FFA',
   packageName: 'com.ahtri.ffa',
-  latestVersion: process.env.LATEST_APP_VERSION || '1.0.70',
-  latestVersionCode: parseInt(process.env.LATEST_VERSION_CODE || '71', 10),
-  minimumVersion: process.env.MIN_APP_VERSION || '1.0.70',
+  latestVersion: process.env.LATEST_APP_VERSION || '1.0.71',
+  latestVersionCode: parseInt(process.env.LATEST_VERSION_CODE || '72', 10),
+  minimumVersion: process.env.MIN_APP_VERSION || '1.0.71',
   downloadUrl:
     process.env.APP_APK_URL ||
-    'https://github.com/shivanshlpu/project1/releases/download/v1.0.70/ahtri-ffa-mobile.apk',
+    'https://github.com/shivanshlpu/project1/releases/download/v1.0.71/ahtri-ffa-mobile.apk',
   forceUpdate: process.env.FORCE_APP_UPDATE !== 'false',
   isActive: true,
   releaseDate: '2026-12-31',
   publishedAt: new Date().toISOString(),
   publishedBy: 'System Admin',
   releaseNotes: [
-    'Mandatory Update: Please install v1.0.70 to continue using AHTRI FFA Mobile',
-    'Location & Camera Reliability: Faster GPS accuracy locks & geotagged in-app camera improvements',
-    'Agenda, Monthly TP & Doctor Directory Updates: Smoother route scheduling and visit workflows',
-    'Includes v1.0.69 Device Security & Duplicate Notification Fixes',
+    'Mandatory Update: Please install v1.0.71 to continue using AHTRI FFA Mobile',
+    'Suspended Tasks Filter Fix: Shows tasks strictly under each task’s scheduled date (no stale date grouping under Today)',
+    'Monthly Tour Plan UI Fix: Fixed Date ↑ Earliest pill overflow & wrapped filter chips cleanly',
+    'Includes v1.0.70 & v1.0.69 GPS, In-App Camera, Device Security & Notification Dedupe fixes',
   ],
 };
 
